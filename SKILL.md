@@ -116,6 +116,7 @@ node bin/launch-publisher.mjs --keepalive
 - 完整正文通过原生 HTML 复制粘贴交给微信编辑器，复制页仅包含本次内容，复制后关闭；这会覆盖系统剪贴板，不读取原剪贴板。粘贴后轮询等待整篇规范化文本真正变为新内容，防止读取旧正文快照误判丢占位符。
 - 逐图通过原生选区（带抖动短重试）替换唯一文字占位符，核对全篇文本精确差值并上传。残留占位符或选区不稳时停止，不直接改 `textContent` 或 `innerHTML` 假装修复。
 - **零缩进与零空行铁律**：渲染预处理自动剥离非代码块正文段落与列表行首多余缩进（空格/Tab/全角 `\u3000`/`&nbsp;`）、归零 `<p>`/`<ul>`/`<ol>`/`<li>` 的左右 `margin`/`padding`/`text-indent`（避免相对 H1 莫名右缩进），展开外层 `section.container` 并清除标签间空白节点；上传图片及插入名片后，通过原生 `Backspace`/`Delete` 按键清除正文内部、H1 后、图片前后及名片前的所有残余空段落。
+- **文末页脚统一（2026-11-28 起）**：渲染前由 `normalizeArticleFooterMarkdown`（`scripts/article-content.ts`）在内存中规范化文末页脚，源文件只读。仅当文末 12 行内存在「本文素材来源：<期刊>，由 Muse 翻译整理，锐多宝审核。」才改写（期刊名逐字保留），推广行统一为「更多数据、教程与工具，使用[www.ruiduobao.com](http://www.ruiduobao.com)（网站谐音为"锐多宝"，50个遥感地信工具箱打开即用）。」（必须写成显式 Markdown 链接：裸 URL 后紧跟中文括号时自动链接会把整段中文吞进 href，生成失效链接并额外产出"引用链接"脚注块），并在名片前注入私有工具箱推广图（默认 `C:\Users\Administrator\.agents\skills\wechat-md-pipeline\data\toolbox-footer.png`，可用 `WECHAT_TOOLBOX_FOOTER_IMAGE` 覆盖）；推广图缺失时降级为纯文字页脚并打印警告，不阻断发布。无该页脚的文章不做任何改写。
 - 发现多个 H1 或 H1 包含实质正文时，报告 `needs-content-refresh`，按源文原 ID 重建。原生名片必须是真正 `mp-common-profile`，身份正确并居尾；可视 div 不能替代。
 
 现场规则见 [editor-reliability.md](references/editor-reliability.md)，按错误恢复见 [troubleshooting.md](references/troubleshooting.md)。

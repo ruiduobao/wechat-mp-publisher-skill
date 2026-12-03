@@ -54,6 +54,123 @@ import { pasteHtmlNatively } from './editor-input.ts';
 export const DEFAULT_CACHE_DIR = 'C:\\Users\\Administrator\\.agents\\skills\\wechat-md-pipeline\\cache';
 
 // -----------------------------------------------------------------------------
+// 页脚规范化 (2026-11-28 起统一文案 + 工具箱推广图；内存改写，源文件保持只读)
+// -----------------------------------------------------------------------------
+/** 工具箱推广图默认路径 (私有资产，与封面/名片模板同目录；可用 WECHAT_TOOLBOX_FOOTER_IMAGE 覆盖) */
+export const DEFAULT_TOOLBOX_FOOTER_IMAGE_PATH =
+  'C:\\Users\\Administrator\\.agents\\skills\\wechat-md-pipeline\\data\\toolbox-footer.png';
+
+/** 页脚图在正文中的固定 alt 文案 (不生成图注，仅作占位描述) */
+export const TOOLBOX_FOOTER_IMAGE_ALT = '锐多宝工具集';
+
+/** 解析工具箱页脚图路径 (env 覆盖 → 默认路径) */
+export function resolveToolboxFooterImagePath(): string {
+  const fromEnv = process.env.WECHAT_TOOLBOX_FOOTER_IMAGE?.trim();
+  return fromEnv ? path.resolve(fromEnv) : DEFAULT_TOOLBOX_FOOTER_IMAGE_PATH;
+}
+
+/** 按码点拼出规范化页脚块；footerImagePath 为 null 时输出纯文字页脚 (不塞占位图) */
+export function buildNormalizedFooterMarkdown(journal: string, footerImagePath: string | null): string {
+  const lines = [
+    `本文素材来源：${journal}，由 Muse 翻译整理，锐多宝审核。`,
+    // 必须写成显式 Markdown 链接：裸 URL 后紧跟中文括号时，自动链接识别会把整段中文
+    // 吞进 href，生成失效链接并额外产出“引用链接”脚注块。
+    '更多数据、教程与工具，使用[www.ruiduobao.com](http://www.ruiduobao.com)（网站谐音为“锐多宝”，50个遥感地信工具箱打开即用）。',
+  ];
+  if (footerImagePath) {
+    // 传正斜杠绝对路径；后续 prepareMarkdownWithAbsoluteImages 统一做存在性与 URL 转义处理
+    lines.push('', `![${TOOLBOX_FOOTER_IMAGE_ALT}](${footerImagePath.split(path.sep).join('/')})`);
+  }
+  return lines.join('\n');
+}
+
+export interface FooterNormalizeResult {
+  markdown: string;
+  /** 是否完成页脚改写 */
+  applied: boolean;
+  /** 从原文捕获的素材来源期刊名 (未命中页脚时为 null) */
+  journal: string | null;
+  /** 本次是否注入了工具箱推广图 */
+  imageInjected: boolean;
+  /** 降级说明 (如推广图缺失时仅保留文字) */
+  warning?: string;
+}
+
+/**
+ * 规范化文末“素材来源 + ruiduobao 推广”页脚：
+ * 1. 仅当文末 12 行内存在“本文素材来源：<期刊>，由 Muse 翻译整理，锐多宝审核。”才改写 (防止误伤正文引用)；
+ * 2. 其后紧邻 (≤4 行窗口) 的“更多数据…ruiduobao.com”推广行一并纳入替换，兼容空行/句号差异；
+ * 3. 期刊名逐字保留；推广文案与工具箱图统一为当前版本；源文件只读，仅内存改写。
+ */
+export function normalizeArticleFooterMarkdown(
+  rawMd: string,
+  options?: { footerImagePath?: string | null }
+): FooterNormalizeResult {
+  const noChange: FooterNormalizeResult = { markdown: rawMd, applied: false, journal: null, imageInjected: false };
+  const text = rawMd.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = text.split('\n');
+
+  let sourceLineIdx = -1;
+  for (let i = lines.length - 1; i >= 0 && lines.length - i <= 12; i--) {
+    if (/^本文素材来源：/.test(lines[i].trim())) {
+      sourceLineIdx = i;
+      break;
+    }
+  }
+  if (sourceLineIdx === -1) return noChange;
+
+  const journalMatch = lines[sourceLineIdx]
+    .trim()
+    .match(/^本文素材来源：\s*(.+?)\s*，\s*由\s*Muse\s*翻译整理，\s*锐多宝审核。?\s*$/);
+  if (!journalMatch) return noChange;
+  const journal = journalMatch[1]!;
+
+  let promoLineIdx = -1;
+  for (let i = sourceLineIdx + 1; i <= Math.min(sourceLineIdx + 4, lines.length - 1); i++) {
+    if (/更多数据、教程与工具.*ruiduobao\.com/i.test(lines[i])) {
+      promoLineIdx = i;
+      break;
+    }
+  }
+
+  let footerImagePath: string | null;
+  let warning: string | undefined;
+  if (options && 'footerImagePath' in options && options.footerImagePath === null) {
+    // 显式传 null = 强制纯文字页脚 (测试或降级用)
+    footerImagePath = null;
+  } else {
+    const resolved =
+      options && 'footerImagePath' in options && options.footerImagePath
+        ? path.resolve(options.footerImagePath)
+        : resolveToolboxFooterImagePath();
+    try {
+      const stat = fs.statSync(resolved);
+      if (stat.isFile() && stat.size > 0) {
+        footerImagePath = resolved;
+      } else {
+        footerImagePath = null;
+        warning = `[article-content] 工具箱页脚图为空文件或非普通文件，本次仅规范化页脚文字: ${resolved}`;
+      }
+    } catch {
+      footerImagePath = null;
+      warning = `[article-content] 工具箱页脚图不存在 (可用 WECHAT_TOOLBOX_FOOTER_IMAGE 指定)，本次仅规范化页脚文字: ${resolved}`;
+    }
+  }
+
+  const replacement = buildNormalizedFooterMarkdown(journal, footerImagePath).split('\n');
+  const endIdx = promoLineIdx === -1 ? sourceLineIdx : promoLineIdx;
+  const nextLines = [...lines.slice(0, sourceLineIdx), ...replacement, ...lines.slice(endIdx + 1)];
+
+  return {
+    markdown: nextLines.join('\n'),
+    applied: true,
+    journal,
+    imageInjected: footerImagePath !== null,
+    warning,
+  };
+}
+
+// -----------------------------------------------------------------------------
 // 类型定义 (固定签名，易于给 B 接线与联调)
 // -----------------------------------------------------------------------------
 export interface ContentImageItem {
@@ -701,9 +818,23 @@ export async function renderArticleContent(
 
   const theme = options.theme || 'grace';
   const color = options.color || '#0052ff';
-  const citeStatus = options.citeStatus ?? true;
+  // 默认关闭引用脚注：微信推文不需要文末“引用链接”块，且该块会把推广链接重复列一遍。
+  // 需要时可用 citeStatus: true 或 WECHAT_CITE_STATUS=1 显式开启。
+  const citeStatus = options.citeStatus ?? (process.env.WECHAT_CITE_STATUS === '1');
 
-  const rawMd = options.markdownOverride ?? fs.readFileSync(resolvedSourcePath, 'utf-8');
+  const rawMdBeforeFooter = options.markdownOverride ?? fs.readFileSync(resolvedSourcePath, 'utf-8');
+
+  // 文末页脚规范化 (素材来源 + ruiduobao 推广 + 工具箱图)：内存改写，源文件只读
+  const footerResult = normalizeArticleFooterMarkdown(rawMdBeforeFooter);
+  if (footerResult.warning) {
+    console.warn(footerResult.warning);
+  }
+  if (footerResult.applied) {
+    console.log(
+      `[article-content] 已规范化文末页脚 (素材来源: ${footerResult.journal}${footerResult.imageInjected ? ', 含工具箱推广图' : ', 无推广图'})`
+    );
+  }
+  const rawMd = footerResult.markdown;
   const sourceDir = path.dirname(resolvedSourcePath);
 
   // 执行安全预检、代码块隔离并规整相对路径为绝对路径

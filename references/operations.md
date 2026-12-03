@@ -94,6 +94,24 @@ node bin/launch-publisher.mjs --check --titles "C:/private/titles-override.json"
 
 本机私有 `generate-covers.py` 可以为零正文图文章生成文字封面。它不包含在公开仓库内，换设备需要另行准备生成器，或自己提供可用 PNG/JPEG 封面。不要把独立封面插进正文来充当正文图。
 
+### 文末页脚规范化（2026-11-28 起自动生效）
+
+保存渲染时，引擎在内存中把文末「素材来源 + 推广」页脚统一为当前版本（源文件只读，不改写镜像/Z 盘/F 盘任何文件）：
+
+```
+本文素材来源：<期刊名，逐字保留>，由 Muse 翻译整理，锐多宝审核。
+更多数据、教程与工具，使用[www.ruiduobao.com](http://www.ruiduobao.com)（网站谐音为“锐多宝”，50个遥感地信工具箱打开即用）。
+
+![锐多宝工具集](<私有工具箱图>)
+```
+
+- 推广行必须写成显式 Markdown 链接 `[www.ruiduobao.com](http://www.ruiduobao.com)`：裸 URL 后紧跟中文括号时，Markdown 自动链接识别会把整段中文吞进 href，生成失效链接并额外产出“引用链接”脚注块。引用脚注默认关闭（`citeStatus` 默认 `false`，需要时用 `citeStatus: true` 或 `WECHAT_CITE_STATUS=1` 开启）。
+- 触发条件：文末 12 行内存在「本文素材来源：…由 Muse 翻译整理，锐多宝审核。」行；无该页脚的文章原样通过，不做任何注入。
+- 旧写法（如只有裸 `使用www.ruiduobao.com`、行间空行差异、行尾句号缺失）全部归一到上述文案；工具箱图固定插在页脚文字之后、原生名片之前。
+- 工具箱图默认读私有资产 `C:\Users\Administrator\.agents\skills\wechat-md-pipeline\data\toolbox-footer.png`，可用环境变量 `WECHAT_TOOLBOX_FOOTER_IMAGE` 覆盖；图缺失时降级为纯文字页脚并打印 `[article-content]` 警告，不阻断发布。每次应用都会打印「已规范化文末页脚」审计行（含期刊名与是否含图）。
+- 已按旧页脚入库的历史稿不会被自动重写（源指纹未变会正常 SKIP）；需要补页脚时对单篇显式 `--refresh-content --id <articleId>` 原稿重建。
+- 注意：草稿已被用户设定「定时发表」后，服务端会拒绝内容保存（`ret=320005 此草稿已设置定时发表`）。此时停止该篇并如实报告，不重试、不新建替代稿；待其正式发表后再走全量更新。
+
 ## 4. 单篇编辑
 
 优先做小范围验证，再进行批量操作。

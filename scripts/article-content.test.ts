@@ -33,6 +33,9 @@ import {
   locatePlaceholderAndSetAnchor,
   waitForTargetImageLoaded,
   inspectEditorPostContent,
+  normalizeArticleFooterMarkdown,
+  buildNormalizedFooterMarkdown,
+  DEFAULT_TOOLBOX_FOOTER_IMAGE_PATH,
   type RenderArticleResult,
 } from './article-content.ts';
 import type { EditorSession } from './editor-features.ts';
@@ -256,6 +259,109 @@ describe('article-content 核心模块离线回归测试套件', () => {
       expect(() => {
         prepareMarkdownWithAbsoluteImages(rawMd, sourceDir);
       }).toThrow(/本地图片完整性预检失败/);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3.5 文末页脚规范化 (素材来源 + ruiduobao 推广 + 工具箱图)
+  // ---------------------------------------------------------------------------
+  describe('normalizeArticleFooterMarkdown 页脚规范化', () => {
+    it('命中页脚时改写为统一文案并注入工具箱图，逐字保留期刊名', () => {
+      const imgPath = path.join(tempBaseDir, 'toolbox.png');
+      fs.writeFileSync(imgPath, VALID_1X1_PNG);
+      const rawMd = `正文段落。\n\n## 论文信息\n\n- DOI：10.1038/s41597-026-08954-x\n\n本文素材来源：Nature Ecology & Evolution，由 Muse 翻译整理，锐多宝审核。\n\n更多数据、教程与工具，使用www.ruiduobao.com\n`;
+
+      const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: imgPath });
+      expect(result.applied).toBe(true);
+      expect(result.journal).toBe('Nature Ecology & Evolution');
+      expect(result.imageInjected).toBe(true);
+      expect(result.warning).toBeUndefined();
+
+      const expected = buildNormalizedFooterMarkdown('Nature Ecology & Evolution', imgPath);
+      expect(result.markdown.endsWith(expected + '\n')).toBe(true);
+      expect(result.markdown.includes('（网站谐音为“锐多宝”，50个遥感地信工具箱打开即用）。')).toBe(true);
+      expect(result.markdown).not.toContain('使用www.ruiduobao.com\n');
+      expect(result.markdown.includes(`![锐多宝工具集](${imgPath.split(path.sep).join('/')})`)).toBe(true);
+    });
+
+    it('兼容 CRLF、行尾句号缺失与紧邻推广行等多种历史写法', () => {
+      const rawMd = `正文。\r\n\r\n本文素材来源：Scientific Data，由 Muse 翻译整理，锐多宝审核。\r\n更多数据、教程与工具，使用www.ruiduobao.com\r\n`;
+      const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: null });
+      expect(result.applied).toBe(true);
+      expect(result.journal).toBe('Scientific Data');
+      expect(result.imageInjected).toBe(false);
+      expect(result.markdown.includes('更多数据、教程与工具，使用[www.ruiduobao.com](http://www.ruiduobao.com)（网站谐音为“锐多宝”，50个遥感地信工具箱打开即用）。')).toBe(true);
+      // 纯文字模式不得出现图片语法
+      expect(result.markdown).not.toContain('![');
+    });
+
+    it('无页脚文章原样返回，不做任何注入', () => {
+      const rawMd = '# 标题\n\n正文。\n';
+      const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: null });
+      expect(result.applied).toBe(false);
+      expect(result.journal).toBeNull();
+      expect(result.markdown).toBe(rawMd);
+    });
+
+    it('正文中部伪页脚行不触发改写 (仅识别文末 12 行内的真实页脚)', () => {
+      const footerLine = '本文素材来源：Fake Journal，由 Muse 翻译整理，锐多宝审核。';
+      const padding = Array.from({ length: 20 }, (_, i) => `正文第${i}段。`).join('\n');
+      const rawMd = `${footerLine}\n\n${padding}\n`;
+      const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: null });
+      expect(result.applied).toBe(false);
+      expect(result.journal).toBeNull();
+      expect(result.markdown).toBe(rawMd);
+    });
+
+    it('推广图缺失时降级为纯文字页脚并给出可执行警告', () => {
+      const rawMd = `正文。\n\n本文素材来源：Scientific Data，由 Muse 翻译整理，锐多宝审核。\n`;
+      const missing = path.join(tempBaseDir, 'not_exist_toolbox.png');
+      const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: missing });
+      expect(result.applied).toBe(true);
+      expect(result.imageInjected).toBe(false);
+      expect(result.warning).toContain('工具箱页脚图不存在');
+      expect(result.markdown).not.toContain('![');
+    });
+
+    it('端到端 renderArticleContent：页脚图作为最后一张内容图真实可读且占位符入 HTML', async () => {
+      const sourceDir = path.join(tempBaseDir, 'src_footer_e2e');
+      fs.mkdirSync(sourceDir, { recursive: true });
+      const contentImg = path.join(sourceDir, 'fig1.png');
+      fs.writeFileSync(contentImg, VALID_1X1_PNG);
+      const toolboxImg = path.join(tempBaseDir, 'toolbox_e2e.png');
+      fs.writeFileSync(toolboxImg, VALID_1X1_PNG);
+
+      const mdPath = path.join(sourceDir, 'article.md');
+      fs.writeFileSync(
+        mdPath,
+        `# 测试页脚文章\n\n正文引用图片：\n![首图](./fig1.png)\n\n## 论文信息\n\n- DOI：10.1038/s41597-026-08954-x\n\n本文素材来源：Scientific Data，由 Muse 翻译整理，锐多宝审核。\n\n更多数据、教程与工具，使用www.ruiduobao.com\n`,
+        'utf-8'
+      );
+
+      const prevEnv = process.env.WECHAT_TOOLBOX_FOOTER_IMAGE;
+      process.env.WECHAT_TOOLBOX_FOOTER_IMAGE = toolboxImg;
+      try {
+        const result = await renderArticleContent(mdPath, { cacheRoot: path.join(tempBaseDir, 'footer_cache') });
+        // 内容图 + 页脚工具箱图 = 2 张，页脚图为最后一张
+        expect(result.images.length).toBe(2);
+        expect(fs.realpathSync(result.images[result.images.length - 1]!.localPath)).toBe(fs.realpathSync(toolboxImg));
+        expect(fs.existsSync(toolboxImg)).toBe(true);
+        expect(result.html.includes(result.images[result.images.length - 1]!.placeholder)).toBe(true);
+        // 推广文案进入 HTML 正文
+        expect(result.html).toContain('50个遥感地信工具箱打开即用');
+        result.cleanup();
+      } finally {
+        if (prevEnv === undefined) {
+          delete process.env.WECHAT_TOOLBOX_FOOTER_IMAGE;
+        } else {
+          process.env.WECHAT_TOOLBOX_FOOTER_IMAGE = prevEnv;
+        }
+      }
+    });
+
+    it('默认路径常量指向私有资产目录 toolbox-footer.png', () => {
+      expect(DEFAULT_TOOLBOX_FOOTER_IMAGE_PATH).toContain('wechat-md-pipeline');
+      expect(DEFAULT_TOOLBOX_FOOTER_IMAGE_PATH.endsWith('toolbox-footer.png')).toBe(true);
     });
   });
 

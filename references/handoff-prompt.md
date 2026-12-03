@@ -104,6 +104,8 @@ node "C:/Users/Administrator/wechat-mp-publisher-skill/bin/launch-publisher.mjs"
 | `needs-cover` | 生成独立封面或报告缺失；不要改正文 |
 | `saved-unverified` | 只是“已保全 ID、尚未复验”的中间态，**不是失败**；以独立重开 8 项为准 |
 | 封面/CDN/页面加载超时 | 引擎会自动重试一次；仍失败先查磁盘与网络，不要改内容 |
+| 保存被拒 `ret=320005 此草稿已设置定时发表` | 用户已把该草稿排入定时群发：停止该篇并如实报告，不重试、不新建替代稿、不动定时设置；发表后下次全量更新继续原 ID |
+| 日志出现 `已规范化文末页脚` | 正常行为（2026-11-28 起）：渲染时内存统一文末「素材来源+推广」页脚并注入工具箱图；源文件只读，期刊名逐字保留 |
 | `ENOSPC` / 磁盘不足 | 清理可再生缓存或把 `TMP/TEMP` 指向 `D:/Temp/zcode`；启动器低于 300MB 会直接停 |
 | `needs-attention` | 登录/环境问题，停止并明确告知用户，不要硬跑 |
 
@@ -157,6 +159,7 @@ GitHub: 提交 ... -> ...，命中 ... 个文件，下载 ... 个，失败 ...
 - 专用浏览器由启动器按需脱管拉起；**只关闭任务自有标签**，不杀其它 Edge、不关用户标签、不弹二维码图片。
 - 浏览器缓存已外置：`.env` 中 `WECHAT_BROWSER_CACHE_DIR=D:\Temp\edge-cache`。
 - 发布临时目录建议：`TMP=D:/Temp/zcode TEMP=D:/Temp/zcode`。
+- 工具箱页脚推广图（2026-11-28 起随页脚规范化自动注入正文末尾）：`C:\Users\Administrator\.agents\skills\wechat-md-pipeline\data\toolbox-footer.png`，可用 `WECHAT_TOOLBOX_FOOTER_IMAGE` 覆盖；缺失时自动降级为纯文字页脚并告警。
 - 磁盘长期紧张：C: 经常 100%；启动器有 300MB 安全线，低于即退出。
 - 常用诊断：
   - `node scripts/keepalive-report.mjs 7` 登录态时间线
