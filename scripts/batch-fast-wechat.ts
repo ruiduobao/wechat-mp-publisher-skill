@@ -2167,11 +2167,15 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
       } else {
         failCount++;
         if (/draft-unopenable/.test(String(res.error || ''))) {
-          const q = recordUnopenableFailure(quarantineFile, item.id, item.appmsgid || '', String(res.error || ''));
-          console.error(
-            `[wechat-batch] ⛔ 已记录不可打开草稿 [${item.id}] appmsgid=${item.appmsgid || 'new'}：第 ${q.count} 次` +
-              `${q.quarantined ? '，达到隔离阈值，后续批次将自动跳过' : ''}`
-          );
+          try {
+            const q = recordUnopenableFailure(quarantineFile, item.id, item.appmsgid || '', String(res.error || ''));
+            console.error(
+              `[wechat-batch] ⛔ 已记录不可打开草稿 [${item.id}] appmsgid=${item.appmsgid || 'new'}：第 ${q.count} 次` +
+                `${q.quarantined ? '，达到隔离阈值，后续批次将自动跳过' : ''}`
+            );
+          } catch (err: any) {
+            console.error(`[wechat-batch] ⚠️ 隔离台账写入失败（不覆盖原文件）：${err?.message || err}`);
+          }
         }
       }
 

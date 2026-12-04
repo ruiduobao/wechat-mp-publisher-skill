@@ -52,6 +52,16 @@ function writeAtomic(file: string, data: DraftQuarantineMap): void {
   fs.renameSync(tmp, file);
 }
 
+function readForWrite(file: string): DraftQuarantineMap {
+  if (!fs.existsSync(file)) return {};
+  // 写路径 fail-closed：坏 JSON 绝不当作空表覆盖，保留现场等待人工处理
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`隔离台账格式非法: ${file}`);
+  }
+  return parsed as DraftQuarantineMap;
+}
+
 export function recordUnopenableFailure(
   file: string,
   articleId: string,
@@ -59,7 +69,7 @@ export function recordUnopenableFailure(
   reason: string,
   threshold = DEFAULT_QUARANTINE_THRESHOLD
 ): DraftQuarantineEntry {
-  const map = loadDraftQuarantine(file);
+  const map = readForWrite(file);
   const now = new Date().toISOString();
   const prev = map[articleId];
   const entry: DraftQuarantineEntry = {
