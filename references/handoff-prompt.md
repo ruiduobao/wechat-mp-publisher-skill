@@ -111,7 +111,7 @@ node "C:/Users/Administrator/wechat-mp-publisher-skill/bin/launch-publisher.mjs"
 
 ---
 
-## 4. 十条硬规则（来自真实事故）
+## 4. 硬规则（来自真实事故）
 
 1. **真实路径优先**：登录看真实导航后的页面；保存看独立重开；论文看官方元数据。Cookie 存在、HTTP 200、fetch 成功都不等于成功。
 2. **三态输出**：healthy / needs-qr / unknown 对应继续 / 扫码 / 可重试；不确定时不写草稿，也不误报扫码。
@@ -121,8 +121,12 @@ node "C:/Users/Administrator/wechat-mp-publisher-skill/bin/launch-publisher.mjs"
 6. **标识符按边界匹配**：占位符、DOI、URL、标题长度按语法边界/码点处理；不要用全局 `indexOf` + 前缀猜测。
 7. **派生状态只经工具改**：标题用 `bun run titles`；内容修正用 `node scripts/private-json.mjs corrections add <spec.json>`；**禁止内联 `node -e`/heredoc 拼 JSON**。
 8. **写入前一次性 preflight**：缺标题、真实性、图片完整性、锁与队列一次校验；不合格在写第一笔之前停止。
-9. **瞬时错误与内容错误分开**：封面/CDN/页面加载超时自动重试一次；内容、标题、核查错误绝不重试。
+9. **瞬时错误与内容错误分开**：封面/CDN/页面加载超时自动重试一次；内容、标题、核查错误绝不重试。`系统错误(320003)` 不是瞬时错误，走隔离（见 §5）。
 10. **先看时间线再下结论**：排障先跑 `node scripts/keepalive-report.mjs 7`，确认是真掉线、误报还是环境故障。
+11. **同步报告三要素**：拉取时间、远端 HEAD、提交时间与距今；“已是最新提交”只代表那一刻，不等于“没有新文”。
+12. **不静默过滤输入**：同步会列出“在仓库但发布器扫不到”的命名；外部稿导入固定 `YYYYMMDD_HHMM/01_<名>_本地版.md`。
+13. **非发布内容零容忍**：正文出现「核查说明 / 不发 / 只留底」必须先用 corrections 删除，审计通过才发布。
+14. **回退推送用已提交 blob**：`git push` 挂死时用 `node scripts/push-via-github-api.mjs [--also-main]`，它会比对远端 tree 与本地 `HEAD^{tree}`。
 
 ---
 
@@ -133,6 +137,7 @@ node "C:/Users/Administrator/wechat-mp-publisher-skill/bin/launch-publisher.mjs"
 - `pendingContentUpdate`：正文尚未验收，重跑要继续原 ID 全量更新，不能降级成 `--repair`。
 - `candidateAppmsgids`：自动保存候选 ID，必须先核实身份；禁止从 0 重建重复稿。
 - `legacyBaseline`：旧基线，只增不减；禁止清库、删基线、覆盖新 ID。
+- `draft-quarantine.json`（私有）：连续 2 次 `系统错误(320003)` 的草稿自动隔离，批量默认跳过；人工处理旧稿后用 `--id` 重试（成功自动清除）或 `--retry-quarantined`。
 
 独立重开 8 项：正文文字与图片顺序、零空行、零异常缩进、唯一完整首位 H1、作者=锐多宝、外题、封面、末尾原生 `mp-common-profile`；图片数量/顺序/加载全对（URL 去重时用 32×32 RGBA 像素交叉 MAE）。
 
@@ -143,9 +148,9 @@ node "C:/Users/Administrator/wechat-mp-publisher-skill/bin/launch-publisher.mjs"
 ```
 本轮: [无新推文 / 新增 N 篇]
 四项指标: keepalive-status=... | 会话剩余=...h | 磁盘剩余=...G | 待处理=N
-GitHub: 提交 ... -> ...，命中 ... 个文件，下载 ... 个，失败 ...
+GitHub: 拉取于 ... | 提交 ... (远端 ...，距今 ...) -> ...，命中 ... 个文件，下载 ... 个，失败 ...；命名审计 ... 条
 核查: PASS ... / WARN ... / FAIL ...（FAIL 的处理与结论）
-草稿: 短标题 -> appmsgid（逐篇），8 项复验 PASSED/失败
+草稿: 短标题 -> appmsgid（逐篇），8 项复验 PASSED/失败；隔离跳过 ...，审计拦截 ...
 结果: 新增 ... | 更新 ... | 已验证跳过 ... | 待核对 ... | 缺图 ... | 失败/未复验 ...
 ```
 

@@ -89,6 +89,37 @@ if (!keepaliveOnly) {
   }
 }
 
+// 磁盘趋势遥测（2026-12-05）：只追加到私有目录，不判断、不清理用户文件。
+// 每小时一条样本，便于在逼近安全线前看出下降速率，而不是等到 ENOSPC 才诊断。
+function appendDiskSample(dir) {
+  try {
+    const free = freeBytes(dir);
+    if (free === null) return;
+    const dataDir = path.join(os.homedir(), '.agents', 'skills', 'wechat-md-pipeline', 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const file = path.join(dataDir, 'disk-history.jsonl');
+    const freeMb = Math.round(free / 1024 / 1024);
+    let prev = null;
+    if (fs.existsSync(file)) {
+      const lines = fs.readFileSync(file, 'utf-8').trim().split(/\r?\n/).filter(Boolean);
+      const last = lines[lines.length - 1];
+      if (last) {
+        try { prev = JSON.parse(last); } catch {}
+      }
+    }
+    fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), dir, freeMb })}\n`, 'utf-8');
+    if (prev && Number.isFinite(prev.freeMb)) {
+      const delta = freeMb - prev.freeMb;
+      const deltaText = delta === 0 ? '持平' : `${delta > 0 ? '+' : ''}${delta}MB`;
+      console.log(`[wechat-launcher] 磁盘趋势: ${freeMb}MB (较上次 ${deltaText})`);
+    }
+    if (freeMb < 2048) {
+      console.warn(`[wechat-launcher] ⚠️ 磁盘低于 2GB（${freeMb}MB），请尽快清理，避免发布中途 ENOSPC。`);
+    }
+  } catch {}
+}
+appendDiskSample(repoRoot);
+
 function run(executable, childArgs) {
   return new Promise(resolve => {
     const child = spawn(executable, childArgs, { cwd: repoRoot, stdio: 'inherit', env: process.env });

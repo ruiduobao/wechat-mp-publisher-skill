@@ -64,6 +64,14 @@ import {
 } from './article-content.ts';
 import { assertArticleEditor } from './editor-mode.ts';
 import { verifyArticleTruth, type ArticleVerificationReport } from './verify-article.ts';
+import { auditArticleMarkdown } from './publish-audit.ts';
+import {
+  clearDraftQuarantine,
+  isDraftQuarantined,
+  loadDraftQuarantine,
+  quarantineFilePath,
+  recordUnopenableFailure,
+} from './draft-quarantine.ts';
 export { evaluateEditorMessageType, type EditorTypeSnapshot } from './editor-mode.ts';
 
 const WECHAT_URL = 'https://mp.weixin.qq.com/';
@@ -79,6 +87,7 @@ export interface BatchCliOptions {
   verify?: boolean;
   skipVerify?: boolean;
   strictVerify?: boolean;
+  retryQuarantined?: boolean;
   id?: string;
   search?: string;
   latest?: number;
@@ -104,6 +113,7 @@ export function printHelpAndExit(): never {
   --verify                  配合 --check 运行在线论文真实性与 DOI/arXiv/链接核查
   --skip-verify             显式跳过正式写入前的在线 DOI/arXiv 真实性门禁
   --strict-verify           严格核查模式 (遇到警告如无DOI/链接403也阻断发布)
+  --retry-quarantined       重试已被隔离的“服务端不可打开”草稿 (默认自动跳过)
   --repair                  安全原地精修模式 (优先在原草稿上修补 H1/作者/封面/名片，保留正文CDN图)
   --refresh-content         强制在原草稿上使用 E 模块重建正文与图片 (必须与 --id 配合)
   --id <articleId>          指定单篇推文处理 (例如 local:20261106_1800:02)
@@ -131,6 +141,7 @@ export function parseBatchArgs(): BatchCliOptions {
   let verify = false;
   let skipVerify = false;
   let strictVerify = false;
+  let retryQuarantined = false;
   let repair = false;
   let refreshContent = false;
   let id: string | undefined;
@@ -159,6 +170,8 @@ export function parseBatchArgs(): BatchCliOptions {
       skipVerify = true;
     } else if (a === '--strict-verify') {
       strictVerify = true;
+    } else if (a === '--retry-quarantined') {
+      retryQuarantined = true;
     } else if (a === '--repair') {
       repair = true;
     } else if (a === '--refresh-content') {
@@ -271,7 +284,7 @@ export function parseBatchArgs(): BatchCliOptions {
     process.exit(2);
   }
 
-  return { dryRun, keepalive, verify, skipVerify, strictVerify, repair, refreshContent, id, search, latest, limit, batch, days, source, titleOverride, titlesFile, titleMap };
+  return { dryRun, keepalive, verify, skipVerify, strictVerify, retryQuarantined, repair, refreshContent, id, search, latest, limit, batch, days, source, titleOverride, titlesFile, titleMap };
 }
 
 // -----------------------------------------------------------------------------
@@ -1049,7 +1062,14 @@ export async function processSingleArticle(
 
     // 等待编辑器加载就绪
     const titleReady = await waitForSelector(editSession, '#title', 30_000);
-    if (!titleReady) throw new Error('编辑器标题输入框 (#title) 加载超时');
+    if (!titleReady) {
+      // 区分“页面慢/瞬时故障”与“服务端拒绝打开草稿”：后者页面会稳定显示 系统错误(320003)。
+      const pageText = await evaluatePage<string>(editSession, `(document.body && document.body.innerText || '').slice(0, 400)`).catch(() => '');
+      if (/系统错误\s*[（(]?\s*320003/.test(pageText)) {
+        throw new Error('draft-unopenable: 微信服务端返回 系统错误(320003)，该草稿不可打开；请人工在后台处理，禁止另建替代稿');
+      }
+      throw new Error('编辑器标题输入框 (#title) 加载超时');
+    }
     await waitForSelector(editSession, BODY_EDITOR_SELECTOR, 20_000);
     await assertArticleEditor(editSession);
     await sleep(600);
@@ -1952,12 +1972,56 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
       candidates = candidates.slice(0, options.limit);
     }
 
+    // 不可打开草稿隔离（2026-12-05）：默认跳过已被服务端反复拒绝的 appmsgid，
+    // 只有 --id 显式指定或 --retry-quarantined 时才重试，避免每批重复支付超时成本。
+    const quarantineFile = quarantineFilePath(getStatePaths().historyFile);
+    const quarantineMap = loadDraftQuarantine(quarantineFile);
+    let skippedQuarantineCount = 0;
+    if (!options.retryQuarantined) {
+      candidates = candidates.filter(item => {
+        if (!isDraftQuarantined(quarantineMap, item.id)) return true;
+        if (options.id === item.id) return true;
+        const q = quarantineMap[item.id]!;
+        skippedQuarantineCount++;
+        console.warn(
+          `[wechat-batch] ⏭ 跳过已隔离草稿 [${item.id}] appmsgid=${q.appmsgid}：连续 ${q.count} 次服务端不可打开 (${q.reason})。` +
+            `人工处理后用 --id 显式重试，或 --retry-quarantined 全量重试。`
+        );
+        return false;
+      });
+    }
+    if (skippedQuarantineCount > 0) {
+      console.log(`[wechat-batch] ℹ️ 已跳过 ${skippedQuarantineCount} 篇隔离草稿（等待人工处理，不计入本轮失败）`);
+    }
+
+    // 发布前正文审计（2026-12-05）：内部“核查说明/不发/只留底”段落一律拦截；
+    // 页脚同行、裸 URL、旧文案等规范化未命中情形给出显式警告，避免静默发出旧页脚。
+    let auditBlockedCount = 0;
+    candidates = candidates.filter(item => {
+      let md = pipelineCorrections.correctedMarkdownById.get(item.id);
+      if (md === undefined && fs.existsSync(item.fullPath)) md = fs.readFileSync(item.fullPath, 'utf-8');
+      if (!md) return true;
+      const audit = auditArticleMarkdown(md);
+      for (const w of audit.warnings) console.warn(`[wechat-batch] ⚠️ 页脚审计 [${item.id}]: ${w}`);
+      if (audit.blocking.length > 0) {
+        auditBlockedCount++;
+        console.error(`[wechat-batch] ⛔ 已拦截 [${item.id}]（含非发布内容）：${audit.blocking.join('；')}`);
+        console.error('    处理：先用 content-corrections 删除/修正该段，再重跑；源文件保持只读。');
+        return false;
+      }
+      return true;
+    });
+
     if (skippedUnsupportedCount > 0) {
       console.log(`[wechat-batch] ℹ️ 已自动保留并跳过 ${skippedUnsupportedCount} 篇已知非普通长文 (图片轮播等，免除重复打开超时)`);
     }
     console.log(`[wechat-batch] 本次就绪待处理篇数: ${candidates.length} 篇`);
 
     if (candidates.length === 0) {
+      if (auditBlockedCount > 0) {
+        console.error(`[wechat-batch] ❌ 有 ${auditBlockedCount} 篇因非发布内容被拦截，未执行任何写入。`);
+        return 1;
+      }
       console.log(`[wechat-batch] 无待处理任务，流程正常结束，不触碰浏览器。`);
       return 0;
     }
@@ -2097,8 +2161,18 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
       }
       if (res.success) {
         successCount++;
+        if (clearDraftQuarantine(quarantineFile, item.id)) {
+          console.log(`[wechat-batch] ✅ 已解除隔离记录: ${item.id}`);
+        }
       } else {
         failCount++;
+        if (/draft-unopenable/.test(String(res.error || ''))) {
+          const q = recordUnopenableFailure(quarantineFile, item.id, item.appmsgid || '', String(res.error || ''));
+          console.error(
+            `[wechat-batch] ⛔ 已记录不可打开草稿 [${item.id}] appmsgid=${item.appmsgid || 'new'}：第 ${q.count} 次` +
+              `${q.quarantined ? '，达到隔离阈值，后续批次将自动跳过' : ''}`
+          );
+        }
       }
 
       if (i < verifiedCandidates.length - 1) {
@@ -2107,7 +2181,11 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
     }
 
     console.log(`\n================================================================`);
-    console.log(`[wechat-batch] 批次执行完成: 成功 ${successCount} 篇 | 失败 ${failCount} 篇`);
+    console.log(
+      `[wechat-batch] 批次执行完成: 成功 ${successCount} 篇 | 失败 ${failCount} 篇` +
+        `${skippedQuarantineCount > 0 ? ` | 隔离跳过 ${skippedQuarantineCount} 篇` : ''}` +
+        `${auditBlockedCount > 0 ? ` | 审计拦截 ${auditBlockedCount} 篇` : ''}`
+    );
     console.log(`================================================================`);
 
     return failCount > 0 ? 1 : 0;

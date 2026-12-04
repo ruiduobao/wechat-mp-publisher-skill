@@ -115,14 +115,59 @@ function readManifest() {
   }
 }
 
-async function main() {
-  console.log(`[sync-from-github] 仓库 ${REPO}@${REF} -> ${DEST}`);
-  const repoInfo = await ghJson(`${API}/repos/${REPO}`);
-  if (repoInfo.default_branch && !process.env.GITHUB_SYNC_REF) {
-    // REF 未显式指定时跟随仓库默认分支
+/**
+ * 审计“在仓库里但发布器看不到”的稿件（2026-12-05 复盘 R8）。
+ * 两套命名约定（Muse 产出 vs 发布器扫描/同步过滤）没有在写入端强制，
+ * 消费者必须主动报告被静默过滤的文件，而不是让用户事后发现。
+ */
+function auditUnsyncedArticles(tree) {
+  const byDir = new Map();
+  for (const t of tree.tree || []) {
+    if (t.type !== 'blob' || !t.path.startsWith(SUBDIR + '/') || !t.path.endsWith('.md')) continue;
+    const rest = t.path.slice(SUBDIR.length + 1);
+    const slash = rest.indexOf('/');
+    if (slash <= 0) continue;
+    const dir = rest.slice(0, slash);
+    const file = rest.slice(slash + 1);
+    if (!/^\d{8}_\d{4}$/.test(dir)) continue;
+    if (file.includes('/')) continue; // 只审计批次根目录下的稿件
+    if (file.startsWith('00_') || file.startsWith('_') || file.includes('纯文本')) continue;
+    if (!byDir.has(dir)) byDir.set(dir, []);
+    byDir.get(dir).push(file);
   }
+  const issues = [];
+  for (const [dir, files] of byDir) {
+    if (files.some(f => f.includes('本地版'))) continue; // 该批次已有合规本地版，原始 md 属预期存在
+    for (const file of files) {
+      const reason = /^\d{2}_/.test(file)
+        ? '缺少 _本地版 后缀，同步脚本不会下载（已人工导入本地源可忽略）'
+        : '文件名缺少 NN_ 前缀且无 _本地版，发布器扫不到（已人工导入本地源可忽略）';
+      issues.push({ path: `${dir}/${file}`, reason });
+    }
+  }
+  return issues;
+}
+
+function formatAge(iso) {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return '';
+  const minutes = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} 小时 ${minutes % 60} 分钟前`;
+  return `${Math.floor(hours / 24)} 天前`;
+}
+
+async function main() {
+  const pulledAt = new Date();
+  console.log(`[sync-from-github] 仓库 ${REPO}@${REF} -> ${DEST}`);
+  console.log(`[sync-from-github] 拉取时间: ${pulledAt.toLocaleString('zh-CN', { hour12: false })}`);
   const head = await ghJson(`${API}/repos/${REPO}/commits/${encodeURIComponent(REF)}?per_page=1`);
   const headSha = head.sha;
+  const headDate = head.commit?.committer?.date || head.commit?.author?.date || '';
+  if (headDate) {
+    console.log(`[sync-from-github] 远端最新提交: ${headSha.slice(0, 8)} (${new Date(headDate).toLocaleString('zh-CN', { hour12: false })}, ${formatAge(headDate)})`);
+  }
   const manifest = readManifest();
 
   if (manifest.lastCommit === headSha) {
@@ -131,6 +176,13 @@ async function main() {
 
   const tree = await ghJson(`${API}/repos/${REPO}/git/trees/${encodeURIComponent(headSha)}?recursive=1`);
   if (tree.truncated) console.warn('[sync-from-github] ⚠️ 仓库文件树被截断，可能漏掉极深层级');
+
+  const auditIssues = auditUnsyncedArticles(tree);
+  if (auditIssues.length > 0) {
+    console.warn(`[sync-from-github] ⚠️ 发现 ${auditIssues.length} 个“在仓库但发布器扫不到”的稿件（不会自动同步）：`);
+    for (const issue of auditIssues.slice(0, 10)) console.warn(`   - ${issue.path}：${issue.reason}`);
+    if (auditIssues.length > 10) console.warn(`   ... 其余 ${auditIssues.length - 10} 个省略`);
+  }
 
   const wanted = (tree.tree || []).filter(t => t.type === 'blob' && isWanted(t.path));
   const toDownload = [];
@@ -168,6 +220,8 @@ async function main() {
   }
 
   manifest.lastCommit = headSha;
+  manifest.lastPullAt = pulledAt.toISOString();
+  manifest.lastRemoteCommitAt = headDate || undefined;
   fs.mkdirSync(DEST, { recursive: true });
   fs.writeFileSync(path.join(DEST, '.sync-manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8');
 
