@@ -127,6 +127,8 @@ node "C:/Users/Administrator/wechat-mp-publisher-skill/bin/launch-publisher.mjs"
 12. **不静默过滤输入**：同步会列出“在仓库但发布器扫不到”的命名；外部稿导入固定 `YYYYMMDD_HHMM/01_<名>_本地版.md`。
 13. **非发布内容零容忍**：正文出现「核查说明 / 不发 / 只留底」必须先用 corrections 删除，审计通过才发布。
 14. **回退推送用已提交 blob**：`git push` 挂死时用 `node scripts/push-via-github-api.mjs [--also-main]`，它会比对远端 tree 与本地 `HEAD^{tree}`。
+15. **同论文改写稿不算新稿**：预检按 DOI/arXiv 身份判重，命中默认暂扣；用 `--id` 才放行，更新旧稿用 `--refresh-content --id <旧ID>`。
+16. **扫码后先规范 token**：多 token 后台标签会让编辑页 302 到登录页；引擎已自动导航根路径刷新，`#title` 超时按瞬时故障重试一次。
 
 ---
 

@@ -118,6 +118,7 @@ node bin/launch-publisher.mjs --keepalive
 - **零缩进与零空行铁律**：渲染预处理自动剥离非代码块正文段落与列表行首多余缩进（空格/Tab/全角 `\u3000`/`&nbsp;`）、归零 `<p>`/`<ul>`/`<ol>`/`<li>` 的左右 `margin`/`padding`/`text-indent`（避免相对 H1 莫名右缩进），展开外层 `section.container` 并清除标签间空白节点；上传图片及插入名片后，通过原生 `Backspace`/`Delete` 按键清除正文内部、H1 后、图片前后及名片前的所有残余空段落。
 - **文末页脚统一（2026-11-28 起）**：渲染前由 `normalizeArticleFooterMarkdown`（`scripts/article-content.ts`）在内存中规范化文末页脚，源文件只读。仅当文末 12 行内存在「本文素材来源：<期刊>，由 Muse 翻译整理，锐多宝审核。」才改写（期刊名逐字保留），推广行统一为「更多数据、教程与工具，使用[www.ruiduobao.com](http://www.ruiduobao.com)（网站谐音为"锐多宝"，50个遥感地信工具箱打开即用）。」（必须写成显式 Markdown 链接：裸 URL 后紧跟中文括号时自动链接会把整段中文吞进 href，生成失效链接并额外产出"引用链接"脚注块），并在名片前注入私有工具箱推广图（默认 `C:\Users\Administrator\.agents\skills\wechat-md-pipeline\data\toolbox-footer.png`，可用 `WECHAT_TOOLBOX_FOOTER_IMAGE` 覆盖）；推广图缺失时降级为纯文字页脚并打印警告，不阻断发布。无该页脚的文章不做任何改写。
 - **发布前审计与隔离（2026-12-05 起）**：`--check` 与正式写入前会做纯文本审计——正文出现「核查说明」「（不发，只留底）」「内部留底」等标记时直接拦截，必须先用 `private-json.mjs` 登记 corrections；页脚“来源+推广同行 / 超出文末 12 行 / 缺推广行”会告警，因为这些写法统一页脚修不了。服务端返回 `系统错误(320003)` 的草稿记为 `draft-unopenable`，连续 2 次写入私有 `draft-quarantine.json` 并默认跳过：不要每批重试、不要另建替代稿；人工后台处理后用 `--id` 显式重试或 `--retry-quarantined` 全量重试。
+- **身份级判重（2026-12-06 起）**：同一论文的改写稿内容指纹不同，预检会按 `- DOI：` 行与 arXiv 编号与已确立文章比对；命中打印「同论文重复风险」并默认暂扣，不自动新建。确认要发用 `--id` 显式放行；更新旧稿用 `--refresh-content --id <旧ID>`。
 - 发现多个 H1 或 H1 包含实质正文时，报告 `needs-content-refresh`，按源文原 ID 重建。原生名片必须是真正 `mp-common-profile`，身份正确并居尾；可视 div 不能替代。
 
 现场规则见 [editor-reliability.md](references/editor-reliability.md)，按错误恢复见 [troubleshooting.md](references/troubleshooting.md)。

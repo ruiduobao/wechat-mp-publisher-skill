@@ -65,6 +65,7 @@ import {
 import { assertArticleEditor } from './editor-mode.ts';
 import { verifyArticleTruth, type ArticleVerificationReport } from './verify-article.ts';
 import { auditArticleMarkdown } from './publish-audit.ts';
+import { findIdentifierCollisions } from './identifier-dedup.ts';
 import {
   clearDraftQuarantine,
   isDraftQuarantined,
@@ -1984,6 +1985,49 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
         console.log(`[wechat-batch] ℹ️ 跳过重复内容 [${candidateId}]：与已确立的 ${existingId} 完整内容指纹一致`);
       }
       candidates = candidates.filter(item => !duplicates.has(item.id));
+    }
+
+    // 身份级判重（2026-12-06）：同一论文的改写稿内容指纹不同，仅靠 compositeHash 会漏。
+    // 这里按主 DOI 行 + arXiv 编号与已确立文章比对；命中默认暂扣，需 --id 显式放行或改走旧稿重建。
+    const identityCandidates = candidates
+      .map(item => {
+        const markdown =
+          pipelineCorrections.correctedMarkdownById.get(item.id) ??
+          (fs.existsSync(item.fullPath) ? fs.readFileSync(item.fullPath, 'utf-8') : '');
+        return { id: item.id, markdown };
+      })
+      .filter(x => x.markdown);
+    const identityExisting = catalog.articles
+      .filter(a => a.appmsgid && a.fullPath && fs.existsSync(a.fullPath))
+      .map(a => ({
+        id: a.id,
+        markdown:
+          pipelineCorrections.correctedMarkdownById.get(a.id) ?? fs.readFileSync(a.fullPath!, 'utf-8'),
+      }));
+    const identifierCollisions = findIdentifierCollisions(identityCandidates, identityExisting);
+    if (identifierCollisions.length > 0) {
+      const collisionByCandidate = new Map(identifierCollisions.map(c => [c.candidateId, c]));
+      let heldIdentityDuplicates = 0;
+      candidates = candidates.filter(item => {
+        const collision = collisionByCandidate.get(item.id);
+        if (!collision) return true;
+        if (options.id === item.id) {
+          console.warn(
+            `[wechat-batch] ⚠️ 显式 --id 放行同论文稿件 [${item.id}]（与 ${collision.existingId} 共享 ${collision.sharedKeys.join(', ')}）`
+          );
+          return true;
+        }
+        heldIdentityDuplicates++;
+        console.warn(
+          `[wechat-batch] ⏸ 同论文重复风险 [${item.id}]：与已确立 ${collision.existingId} 共享 ${collision.sharedKeys.join(', ')}；默认不新建。`
+        );
+        return false;
+      });
+      if (heldIdentityDuplicates > 0) {
+        console.log(
+          `[wechat-batch] ℹ️ 已暂扣 ${heldIdentityDuplicates} 篇身份重复稿；确认要发用 --id 显式指定，更新旧稿用 --refresh-content --id <旧ID>。`
+        );
+      }
     }
 
     if (options.limit && options.limit > 0) {
