@@ -44,6 +44,12 @@ const REPO = process.env.GITHUB_SYNC_REPO || 'ruiduobao/zimeiti-sync';
 const REF = process.env.GITHUB_SYNC_REF || 'main';
 const DEST = process.env.GITHUB_SYNC_DEST || 'C:\\Users\\Administrator\\zimeiti-sync';
 const SUBDIR = (process.env.GITHUB_SYNC_SUBDIR || '公众号/每日推文').replace(/\\/g, '/');
+// 额外同步目录（如 公众号/单篇：Muse 的单篇/X 精选稿）。只拉 md 与图片，仍不进发布器扫描，
+// 需要在导入本地源批次后才可发布；这样至少不会“在仓库里但本地完全看不到”。
+const EXTRA_SUBDIRS = (process.env.GITHUB_SYNC_EXTRA_SUBDIRS || '公众号/单篇')
+  .split(',')
+  .map(s => s.trim().replace(/\\/g, '/').replace(/\/+$/, ''))
+  .filter(Boolean);
 const PROXY = process.env.GITHUB_SYNC_PROXY || '';
 
 if (!TOKEN) {
@@ -65,6 +71,11 @@ const headers = {
 };
 
 function isWanted(filePath) {
+  for (const extra of EXTRA_SUBDIRS) {
+    if (!filePath.startsWith(extra + '/')) continue;
+    if (/\.(md|markdown)$/i.test(filePath)) return true;
+    if (/\/images\//.test(filePath)) return true;
+  }
   if (!filePath.startsWith(SUBDIR + '/')) return false;
   const rest = filePath.slice(SUBDIR.length + 1);
   if (/_(本地版\.md|本地版\.markdown)$/.test(rest)) return true;
@@ -182,6 +193,12 @@ async function main() {
     console.warn(`[sync-from-github] ⚠️ 发现 ${auditIssues.length} 个“在仓库但发布器扫不到”的稿件（不会自动同步）：`);
     for (const issue of auditIssues.slice(0, 10)) console.warn(`   - ${issue.path}：${issue.reason}`);
     if (auditIssues.length > 10) console.warn(`   ... 其余 ${auditIssues.length - 10} 个省略`);
+  }
+  const extraMdCount = (tree.tree || []).filter(
+    t => t.type === 'blob' && /\.md$/i.test(t.path) && EXTRA_SUBDIRS.some(e => t.path.startsWith(e + '/'))
+  ).length;
+  if (extraMdCount > 0) {
+    console.log(`[sync-from-github] ℹ️ 额外目录 ${EXTRA_SUBDIRS.join(', ')} 共 ${extraMdCount} 个 md 已纳入同步；发布前需导入本地源批次（发布器不直接扫描该目录）`);
   }
 
   const wanted = (tree.tree || []).filter(t => t.type === 'blob' && isWanted(t.path));

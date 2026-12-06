@@ -771,6 +771,24 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
       if (!isMenuReady) {
         throw new Error('[wechat-batch] 公众号后台登录态已失效或首页加载超时，请在专用浏览器扫码续期后重试 (needs-attention)');
       }
+
+      // 扫码续期后浏览器里可能同时存在“旧 token”和“新 token”的后台标签；
+      // 若选中旧标签，后续编辑 URL 会带过期 token 被重定向到登录页，表现为 #title 超时。
+      // 检测到多个不同 token 时，导航站点根路径让服务端按当前 Cookie 302 到有效首页，再重读 token。
+      const tokenSet = new Set(
+        homeCandidates
+          .map(t => (t.url.match(/[?&]token=(\d+)/) || [])[1])
+          .filter((v): v is string => Boolean(v))
+      );
+      if (tokenSet.size > 1) {
+        console.log(`[wechat-batch] ⚠️ 检测到 ${tokenSet.size} 个不同 token 的后台标签，导航站点根路径刷新当前会话...`);
+        await evaluatePage(homeSession, `window.location.href = '${WECHAT_URL}'`);
+        await sleep(4_000);
+        const refreshed = await waitForSelector(homeSession, '.new-creation__menu', 15_000);
+        if (!refreshed) {
+          throw new Error('[wechat-batch] 首页存在多个过期 token 标签，导航根路径后仍未回到后台首页 (needs-attention)');
+        }
+      }
     }
 
     // 只有发布路径（requireReadyHome）才解析 token；保活探针只需一个合法的
@@ -925,7 +943,7 @@ export function resolveOuterTitle(
 export function isTransientPublishFailure(message?: string): boolean {
   const text = String(message || '');
   if (!text) return false;
-  if (/needs-title|needs-cover|needs-attention|占位符|未定位|真实性|核查|标题/i.test(text)) return false;
+  if (/needs-title|needs-cover|needs-attention|占位符|未定位|真实性|核查|标题结构/i.test(text)) return false;
   return /封面|cover background image|cdn 图片就绪超时|图片上传就绪失败|cloneNode|timeout|超时|execution exception/i.test(text);
 }
 

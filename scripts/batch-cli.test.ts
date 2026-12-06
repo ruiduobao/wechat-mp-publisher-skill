@@ -531,8 +531,11 @@ test('瞬时故障分类: 封面/CDN/页面加载超时才重试，内容与流�
   expect(isTransientPublishFailure('A模块设置封面失败: Failed setting cover: Timeout after 8000ms waiting for: Cover background image URL populated')).toBe(true);
   expect(isTransientPublishFailure('图片上传就绪失败 [1/6] (fm4sar_towel.png): 等待目标微信 CDN 图片就绪超时 (40000ms)')).toBe(true);
   expect(isTransientPublishFailure('[evaluatePage] Execution exception: TypeError: Cannot read properties of null (reading \'cloneNode\')')).toBe(true);
+  // 编辑器页面加载超时是瞬时故障（2026-12-06：旧分类因包含“标题”被误判为内容错误，整批未重试）
+  expect(isTransientPublishFailure('编辑器标题输入框 (#title) 加载超时')).toBe(true);
 
   expect(isTransientPublishFailure('needs-title: 新文需要15字以内语义外题')).toBe(false);
+  expect(isTransientPublishFailure('标题结构异常，需要从源文重建')).toBe(false);
   expect(isTransientPublishFailure('正文中未定位到占位符: WECHATIMGPH_1')).toBe(false);
   expect(isTransientPublishFailure('公众号登录态已失效，请在专用浏览器扫码续期')).toBe(false);
   expect(isTransientPublishFailure('')).toBe(false);

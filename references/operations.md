@@ -224,6 +224,7 @@ node scripts/push-via-github-api.mjs [--also-main]
 1. **登录态相关**
    - 先跑 `node scripts/keepalive-report.mjs 7`：确认是“真掉线”还是“误报/环境故障”。
    - `needs-qr`：只提示在专用 Baoyu Profile 窗口扫码；其它浏览器登录会顶掉会话。
+   - 扫码后发布仍报 `#title` 超时：检查浏览器是否同时存在多个不同 `token=` 的后台标签（旧会话残留）。引擎检测到多 token 会自动导航根路径刷新；若仍失败，关掉多余后台标签或重启专用 Profile 再试。
    - `unknown`：不要提示扫码。检查 `NO_PROXY` 是否包含 `127.0.0.1,localhost,::1`（启动器已强制）；检查调试端口是否“进程在、CDP 不响应”。引擎会自动只重启专用 Profile；禁用自动重启用 `WECHAT_NO_BROWSER_AUTORESTART=1`。
    - 平台会话 Cookie 实测 `Max-Age≈4 天`，任何“一个月”表述都不成立。
 2. **占位符/图片相关**
