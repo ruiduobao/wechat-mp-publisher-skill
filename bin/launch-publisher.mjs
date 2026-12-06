@@ -43,7 +43,7 @@ const batchScript = path.join(repoRoot, 'scripts', 'batch-fast-wechat.ts');
 const args = process.argv.slice(2).map(arg => arg === '--check' ? '--dry-run' : arg);
 
 // 磁盘预检：磁盘写满会连锁导致同步 ENOSPC、页面资源加载失败、重开复验 JS 异常。
-// 只在低于阈值时清理本工具自己的过期临时目录；仍不足则明确退出，绝不硬着头皮半批写入。
+// 磁盘不足时交由调用方调整临时路径，发布器无法确认其它任务的目录是否仍在使用。
 function freeBytes(dir) {
   try {
     const stat = fs.statfsSync(dir);
@@ -53,27 +53,12 @@ function freeBytes(dir) {
   }
 }
 
-function cleanupOwnStaleTemp(tempDir, minBytes) {
-  const before = freeBytes(tempDir);
-  if (before === null || before >= minBytes) return;
-  const cutoff = Date.now() - 24 * 3600 * 1000;
-  try {
-    for (const entry of fs.readdirSync(tempDir)) {
-      if (!/^zcode-bash-/i.test(entry)) continue;
-      const full = path.join(tempDir, entry);
-      try {
-        if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
-      } catch {}
-    }
-  } catch {}
-}
-
 const minFreeMb = Number(process.env.WECHAT_MIN_FREE_MB || 300);
 const minFreeBytes = Number.isFinite(minFreeMb) ? Math.max(0, minFreeMb) * 1024 * 1024 : 300 * 1024 * 1024;
 const tempDir = process.env.TEMP || process.env.TMP || os.tmpdir();
-const keepaliveOnly = args.length === 1 && args[0] === '--keepalive';
-cleanupOwnStaleTemp(tempDir, minFreeBytes);
-if (!keepaliveOnly) {
+const isLoneKeepalive = args.length === 1 && args[0] === '--keepalive';
+const isHelpRequest = args.some(arg => arg === '--help' || arg === '-h');
+if (!isLoneKeepalive && !isHelpRequest) {
   for (const [label, dir] of [['仓库盘', repoRoot], ['临时盘', tempDir]]) {
     const free = freeBytes(dir);
     if (free !== null && free < minFreeBytes) {
@@ -90,7 +75,7 @@ if (!keepaliveOnly) {
 }
 
 // 磁盘趋势遥测（2026-12-05）：只追加到私有目录，不判断、不清理用户文件。
-// 每小时一条样本，便于在逼近安全线前看出下降速率，而不是等到 ENOSPC 才诊断。
+// 每次运行一条样本；两次启动之间的时间间隔可能不同。
 function appendDiskSample(dir) {
   try {
     const free = freeBytes(dir);
@@ -118,7 +103,7 @@ function appendDiskSample(dir) {
     }
   } catch {}
 }
-appendDiskSample(repoRoot);
+if (!isHelpRequest) appendDiskSample(repoRoot);
 
 function run(executable, childArgs) {
   return new Promise(resolve => {
@@ -138,8 +123,6 @@ if (!fs.existsSync(batchScript)) {
 
 // 只有严格单独的 --keepalive（或 --help/-h、--dry-run）才跳过 tsc。
 // 任何与业务参数混用的 --keepalive 都会先通过 TypeScript 检查，再由参数门禁以退出码 2 拒绝。
-const isLoneKeepalive = args.length === 1 && args[0] === '--keepalive';
-const isHelpRequest = args.some(arg => arg === '--help' || arg === '-h');
 const isDryRun = args.includes('--dry-run');
 if (!isLoneKeepalive && !isHelpRequest && !isDryRun) {
   const tsc = path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc');

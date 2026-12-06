@@ -14,6 +14,13 @@ credentials*.json
 .env
 .env.*
 !.env.example
+/private-data/
+/workspace/
+.sync-manifest.json
+content-corrections.json
+draft-quarantine.json
+keepalive-history.jsonl
+disk-history.jsonl
 data/
 cache/
 native-card-template.html

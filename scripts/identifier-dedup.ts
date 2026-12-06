@@ -1,14 +1,3 @@
-/**
- * scripts/identifier-dedup.ts
- *
- * 同一篇论文可能被改写后以新批次再次出现（措辞、图号、标题都变），
- * 只靠“完整内容指纹”判重会漏掉，进而为同一 DOI/arXiv 建出第二份草稿。
- * 这里按论文身份做跨批次判重：
- * - 只认稿件元数据里的 `- DOI：` 行（不把参考文献/数据集 DOI 当论文身份）；
- * - 加上 arXiv 编号（含 `10.48550/arXiv.xxxx` 形式的 DOI）；
- * - 命中只表示“需要人工确认”，由调用方决定跳过还是显式重建。
- */
-
 export interface IdentityArticle {
   id: string;
   markdown: string;
@@ -20,60 +9,134 @@ export interface IdentifierCollision {
   sharedKeys: string[];
 }
 
-const DOI_LINE_RE = /^[ \t]*(?:[-*]|\>)\s*\*{0,2}DOI\*{0,2}\s*[：:]\s*\*{0,2}(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)/im;
-const ARXIV_RE = /(?:arXiv\s*[：:]\s*|arxiv\.org\/(?:abs|pdf|html)\/)(\d{4}\.\d{4,5}(?:v\d+)?)/gi;
-const ARXIV_DOI_RE = /10\.48550\/arxiv\.(\d{4}\.\d{4,5})/i;
+const METADATA_HEADING = /^(?:论文(?:基本)?信息|原文(?:信息|链接)?|文章信息|文献信息|研究信息|相关信息|信息来源|来源信息|paper(?: information| details| metadata)?|article (?:information|details|metadata)|publication details)$/i;
+const REFERENCE_HEADING = /^(?:参考(?:文献|资料)|引用(?:文献|资料)?|相关(?:文献|论文|工作)|references|bibliography|related (?:work|papers)|主要数据|数据(?:来源|集)|代码与数据|datasets?|data availability)(?:$|[ \t:：])/i;
+const IDENTITY_FIELD = /^ {0,3}(?:(?:[-+*][ \t]+|>[ \t]*))*\*{0,2}(DOI|论文[ \t]*DOI|arXiv(?:[ \t]+(?:ID|编号))?|论文|原文|预印本|(?:论文|原文|预印本)(?:链接|地址))\*{0,2}[ \t]*[:：]\*{0,2}[ \t]*(.+)$/i;
+const DOI = /^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i;
+const ARXIV_ID = /^((?:\d{4}\.\d{4,5}|[a-z][a-z0-9.-]*\/\d{7}))(?:v\d+)?$/i;
 
-function normalizeArxiv(id: string): string {
-  return id.trim().toLowerCase().replace(/v\d+$/i, '');
+function identifierToken(value: string): string {
+  // For a Markdown link the destination, rather than the displayed label, declares the identity.
+  const destination = value.match(/^\[[^\]]*\]\(\s*(.+)$/)?.[1] ?? value;
+  let token = destination.trimStart().replace(/^[<*`]+/, '').split(/[\s>，。；：！？、（）【】「」『』]+/, 1)[0]!;
+  token = token.replace(/[*`\]>,.;:!?]+$/g, '');
+  // A resolver URL in Markdown may have an unmatched closing parenthesis. A DOI suffix can also have balanced parentheses.
+  while (token.endsWith(')') && token.split(')').length > token.split('(').length) {
+    token = token.slice(0, -1).replace(/[,.;:!?]+$/g, '');
+  }
+  return token.toLowerCase();
 }
 
-function stripDoiTail(doi: string): string {
-  return doi.trim().replace(/[)\]}>,.;:!?'"`~，。；：！？、“”‘’）》】」』]+$/g, '').toLowerCase();
+function normalizeArxiv(value: string): string | undefined {
+  return value.match(ARXIV_ID)?.[1];
 }
 
 export function collectIdentityKeys(markdown: string): string[] {
-  if (!markdown) return [];
-  const keys = new Set<string>();
-  const withoutCode = markdown.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '');
+  let explicitDoi: string | undefined;
+  let explicitArxiv: string | undefined;
+  let linkedDoi: string | undefined;
+  let linkedArxiv: string | undefined;
+  let inMetadata = true;
+  let excludedLevel: number | undefined;
+  let fence: { marker: string; quoteDepth: number } | undefined;
 
-  const doiLine = withoutCode.match(DOI_LINE_RE);
-  if (doiLine?.[1]) keys.add(`doi:${stripDoiTail(doiLine[1])}`);
+  for (const line of markdown.replace(/^\uFEFF/, '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/)) {
+    const quotePrefix = line.match(/^(?: {0,3}>[ \t]?)*/)?.[0] ?? '';
+    const quoteDepth = quotePrefix.replace(/[^>]/g, '').length;
+    const marker = line.slice(quotePrefix.length).match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence && quoteDepth < fence.quoteDepth) fence = undefined;
+    if (fence) {
+      if (quoteDepth === fence.quoteDepth && marker && marker[1]![0] === fence.marker[0] &&
+          marker[1]!.length >= fence.marker.length && !marker[2]!.trim()) {
+        fence = undefined;
+      }
+      continue;
+    }
+    if (marker) {
+      fence = { marker: marker[1]!, quoteDepth };
+      continue;
+    }
+    if (/^(?: {4}|\t)/.test(line)) continue;
 
-  let m: RegExpExecArray | null;
-  ARXIV_RE.lastIndex = 0;
-  while ((m = ARXIV_RE.exec(withoutCode)) !== null) {
-    keys.add(`arxiv:${normalizeArxiv(m[1]!)}`);
+    const heading = line.match(/^ {0,3}(#{1,6})[ \t]+(.+)$/);
+    const sectionName = (heading?.[2] ?? line)
+      .trim().replace(/[ \t]+#+$/, '').replace(/[*_]/g, '').replace(/^\d+[.、][ \t]*/, '').trim();
+    if (heading) {
+      const level = heading[1]!.length;
+      if (excludedLevel !== undefined && level > excludedLevel) continue;
+      excludedLevel = REFERENCE_HEADING.test(sectionName) ? level : undefined;
+      inMetadata = level === 1 || METADATA_HEADING.test(sectionName.replace(/[:：]$/, '').trim());
+      continue;
+    }
+    if (REFERENCE_HEADING.test(sectionName)) {
+      excludedLevel ??= 7;
+      inMetadata = false;
+    }
+    if (excludedLevel !== undefined || !inMetadata) continue;
+
+    const field = line.match(IDENTITY_FIELD);
+    if (!field) continue;
+    const label = field[1]!.toLowerCase();
+    const token = identifierToken(field[2]!);
+    const doiUrl = token.match(/^https?:\/\/(?:dx\.)?doi\.org\/([^?#]+)(?:[?#].*)?$/);
+    const arxivUrl = token.match(/^https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf|html)\/([^?#]+)(?:[?#].*)?$/);
+
+    if (label.endsWith('doi')) {
+      const doi = doiUrl?.[1] ?? token;
+      if (DOI.test(doi)) explicitDoi ??= doi;
+    } else if (label.startsWith('arxiv')) {
+      const arxiv = arxivUrl?.[1]?.replace(/\.pdf$/, '') ?? token;
+      explicitArxiv ??= normalizeArxiv(arxiv.replace(/^arxiv:/, ''));
+      const doi = doiUrl?.[1] ?? token;
+      if (doi.startsWith('10.48550/arxiv.') && normalizeArxiv(doi.slice('10.48550/arxiv.'.length))) {
+        linkedDoi ??= doi;
+      }
+    } else {
+      if (doiUrl && DOI.test(doiUrl[1]!)) linkedDoi ??= doiUrl[1];
+      if (arxivUrl) linkedArxiv ??= normalizeArxiv(arxivUrl[1]!.replace(/\.pdf$/, ''));
+    }
   }
-  const arxivDoi = withoutCode.match(ARXIV_DOI_RE);
-  if (arxivDoi?.[1]) keys.add(`arxiv:${normalizeArxiv(arxivDoi[1])}`);
 
-  return Array.from(keys);
+  const keys = new Set<string>();
+  const doi = explicitDoi ?? linkedDoi;
+  if (doi) keys.add(`doi:${doi}`);
+  const arxivFromDoi = doi?.startsWith('10.48550/arxiv.') ? normalizeArxiv(doi.slice('10.48550/arxiv.'.length)) : undefined;
+  const arxiv = arxivFromDoi ?? explicitArxiv ?? linkedArxiv;
+  if (arxiv) keys.add(`arxiv:${arxiv}`);
+  return [...keys];
 }
 
 export function findIdentifierCollisions(
   candidates: IdentityArticle[],
   existing: IdentityArticle[]
 ): IdentifierCollision[] {
-  const existingByKey = new Map<string, string>();
-  for (const article of existing) {
-    for (const key of collectIdentityKeys(article.markdown)) {
-      if (!existingByKey.has(key)) existingByKey.set(key, article.id);
+  const candidateKeys = candidates.map(({ id, markdown }) => ({ id, keys: collectIdentityKeys(markdown) }));
+  const ownersByKey = new Map<string, Set<string>>();
+  for (const { id, keys } of [
+    ...existing.map(({ id, markdown }) => ({ id, keys: collectIdentityKeys(markdown) })),
+    ...candidateKeys,
+  ]) {
+    for (const key of keys) {
+      const owners = ownersByKey.get(key) ?? new Set<string>();
+      owners.add(id);
+      ownersByKey.set(key, owners);
     }
   }
 
   const collisions: IdentifierCollision[] = [];
-  for (const candidate of candidates) {
-    const shared = collectIdentityKeys(candidate.markdown).filter(key => {
-      const owner = existingByKey.get(key);
-      return Boolean(owner) && owner !== candidate.id;
-    });
-    if (shared.length === 0) continue;
-    collisions.push({
-      candidateId: candidate.id,
-      existingId: existingByKey.get(shared[0]!)!,
-      sharedKeys: shared,
-    });
+  for (const { id, keys } of candidateKeys) {
+    const sharedByOwner = new Map<string, string[]>();
+    for (const key of keys) {
+      for (const owner of ownersByKey.get(key) ?? []) {
+        if (owner === id) continue;
+        const shared = sharedByOwner.get(owner) ?? [];
+        shared.push(key);
+        sharedByOwner.set(owner, shared);
+      }
+    }
+    for (const [owner, sharedKeys] of sharedByOwner) {
+      collisions.push({ candidateId: id, existingId: owner, sharedKeys });
+    }
   }
   return collisions;
 }

@@ -77,12 +77,22 @@ describe('draft-quarantine：不可打开草稿隔离台账', () => {
     expect(isDraftQuarantined(loadDraftQuarantine(file), id)).toBe(false);
   });
 
-  test('坏 JSON fail-closed：读取返回空表；写入抛错且不覆盖原文件', () => {
+  test('缺失台账可初始化，损坏台账阻断预检、记录和清除并保留原字节', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-quarantine-bad-'));
     const file = path.join(dir, 'draft-quarantine.json');
-    fs.writeFileSync(file, '{ not json', 'utf-8');
-    expect(loadDraftQuarantine(file)).toEqual({});
-    expect(() => recordUnopenableFailure(file, 'muse:20261202_1700:01', '100024541', '320003')).toThrow();
-    expect(fs.readFileSync(file, 'utf-8')).toBe('{ not json');
+    try {
+      expect(loadDraftQuarantine(file)).toEqual({});
+      expect(() => recordUnopenableFailure(file, 'example', '', '320003')).toThrow();
+      expect(fs.existsSync(file)).toBe(false);
+      for (const bad of ['{ not json', '[]', '{"example":{"quarantined":true}}']) {
+        fs.writeFileSync(file, bad);
+        expect(() => loadDraftQuarantine(file)).toThrow();
+        expect(() => recordUnopenableFailure(file, 'example', '123', '320003')).toThrow();
+        expect(() => clearDraftQuarantine(file, 'example')).toThrow();
+        expect(fs.readFileSync(file, 'utf-8')).toBe(bad);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

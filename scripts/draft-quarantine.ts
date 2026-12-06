@@ -8,7 +8,7 @@
  * 达到阈值后隔离：后续批量自动跳过，只有显式 --id 或 --retry-quarantined 才重试。
  *
  * 台账只写私有目录（与 wechat-draft-history.json 同目录），
- * 原子写盘，坏 JSON 时 fail-closed 返回空表且不覆盖原文件（由调用方打印告警）。
+ * 首次运行允许文件缺失。已有台账损坏时阻止扫描和写入，保留原文件。
  */
 
 import fs from 'node:fs';
@@ -34,15 +34,30 @@ export function quarantineFilePath(historyFile: string): string {
 }
 
 export function loadDraftQuarantine(file: string): DraftQuarantineMap {
-  if (!fs.existsSync(file)) return {};
+  let text: string;
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as DraftQuarantineMap;
-  } catch {
-    // fail-closed：读不懂就当空表，绝不自动清空原文件
-    return {};
+    text = fs.readFileSync(file, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`隔离台账 JSON 损坏，请恢复私有备份: ${file}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`隔离台账格式非法: ${file}`);
+  }
+  for (const [id, entry] of Object.entries(parsed) as [string, DraftQuarantineEntry][]) {
+    if (!entry || entry.articleId !== id || typeof entry.appmsgid !== 'string' || !entry.appmsgid ||
+        !Number.isSafeInteger(entry.count) || entry.count < 1 || typeof entry.quarantined !== 'boolean' ||
+        typeof entry.reason !== 'string' || typeof entry.firstAt !== 'string' || typeof entry.lastAt !== 'string') {
+      throw new Error(`隔离台账含无效记录，请核对私有备份: ${file}`);
+    }
+  }
+  return parsed as DraftQuarantineMap;
 }
 
 function writeAtomic(file: string, data: DraftQuarantineMap): void {
@@ -52,16 +67,6 @@ function writeAtomic(file: string, data: DraftQuarantineMap): void {
   fs.renameSync(tmp, file);
 }
 
-function readForWrite(file: string): DraftQuarantineMap {
-  if (!fs.existsSync(file)) return {};
-  // 写路径 fail-closed：坏 JSON 绝不当作空表覆盖，保留现场等待人工处理
-  const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`隔离台账格式非法: ${file}`);
-  }
-  return parsed as DraftQuarantineMap;
-}
-
 export function recordUnopenableFailure(
   file: string,
   articleId: string,
@@ -69,9 +74,10 @@ export function recordUnopenableFailure(
   reason: string,
   threshold = DEFAULT_QUARANTINE_THRESHOLD
 ): DraftQuarantineEntry {
-  const map = readForWrite(file);
+  if (!articleId || !appmsgid) throw new Error('记录不可打开草稿需要已确认的 articleId 和 appmsgid');
+  const map = loadDraftQuarantine(file);
   const now = new Date().toISOString();
-  const prev = map[articleId];
+  const prev = map[articleId]?.appmsgid === appmsgid ? map[articleId] : undefined;
   const entry: DraftQuarantineEntry = {
     articleId,
     appmsgid,

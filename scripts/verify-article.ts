@@ -241,15 +241,17 @@ export async function verifySingleDoi(
         }
       }
 
-      return {
-        doi,
-        valid: true,
-        status: 'verified',
-        resolvedTitle,
-        publisher,
-        httpStatus: 200,
-        message: resolvedTitle ? `Crossref 验证存在: "${resolvedTitle}"` : 'Crossref 验证 DOI 有效',
-      };
+      if (resolvedTitle || (typeof msg?.DOI === 'string' && msg.DOI.toLowerCase() === doi.toLowerCase())) {
+        return {
+          doi,
+          valid: true,
+          status: 'verified',
+          resolvedTitle,
+          publisher,
+          httpStatus: 200,
+          message: resolvedTitle ? `Crossref 验证存在: "${resolvedTitle}"` : 'Crossref 验证 DOI 有效',
+        };
+      }
     }
 
     // 2. 非 Crossref 注册 DOI (如 Zenodo DataCite / EarthArXiv / Figshare)，通过 doi.org Handles API 验证真实解析
@@ -288,7 +290,7 @@ export async function verifySingleDoi(
         message: `DOI 无效或已失效 (HTTP ${directRes.status}): ${doi}`,
       };
     }
-    if (directRes.ok || directRes.status === 403 || directRes.status === 405) {
+    if (directRes.ok) {
       return {
         doi,
         valid: true,
@@ -303,7 +305,7 @@ export async function verifySingleDoi(
       valid: false,
       status: 'network-error',
       httpStatus: directRes.status,
-      message: `DOI 核验返回异常状态 (HTTP ${directRes.status})`,
+      message: `DOI 未获 Crossref 或 Handle 确认，直连也无法确认 (HTTP ${directRes.status})`,
     };
   } catch (err: any) {
     return {

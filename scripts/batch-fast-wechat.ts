@@ -20,7 +20,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   CdpConnection,
   findChromeExecutable,
-  findExistingChromeDebugPort,
   getDefaultProfileDir,
   getFreePort,
   sleep,
@@ -34,7 +33,6 @@ import {
   recordDraftCandidate,
   recordUnsupportedDraft,
   buildWechatEditUrl,
-  sanitizeUrlForLog,
   verifyImagesIntegrity,
   getOrCreateLegacyBaseline,
   getStatePaths,
@@ -63,7 +61,7 @@ import {
   type RenderArticleResult,
 } from './article-content.ts';
 import { assertArticleEditor } from './editor-mode.ts';
-import { verifyArticleTruth, type ArticleVerificationReport } from './verify-article.ts';
+import { verifyArticleTruth } from './verify-article.ts';
 import { auditArticleMarkdown } from './publish-audit.ts';
 import { findIdentifierCollisions } from './identifier-dedup.ts';
 import {
@@ -112,8 +110,8 @@ export function printHelpAndExit(): never {
   --dry-run                 纯读演练模式 (不获取锁、不修改磁盘、不触碰浏览器)
   --keepalive               轻量登录态探测 (单独使用；仅访问官方后台首页检测当前登录态，不扫描/不改写草稿，不保证续期时长)
   --verify                  配合 --check 运行在线论文真实性与 DOI/arXiv/链接核查
-  --skip-verify             显式跳过正式写入前的在线 DOI/arXiv 真实性门禁
-  --strict-verify           严格核查模式 (遇到警告如无DOI/链接403也阻断发布)
+  --skip-verify             官网人工核实后，配合单个明确 --id 跳过在线核查；仍执行本地校验
+  --strict-verify           使 --check --verify 遇 WARN 时也返回失败；正文写入默认拦截 WARN
   --retry-quarantined       重试已被隔离的“服务端不可打开”草稿 (默认自动跳过)
   --repair                  安全原地精修模式 (优先在原草稿上修补 H1/作者/封面/名片，保留正文CDN图)
   --refresh-content         强制在原草稿上使用 E 模块重建正文与图片 (必须与 --id 配合)
@@ -146,6 +144,7 @@ export function parseBatchArgs(): BatchCliOptions {
   let repair = false;
   let refreshContent = false;
   let id: string | undefined;
+  let idCount = 0;
   let search: string | undefined;
   let latest: number | undefined;
   let limit: number | undefined;
@@ -183,6 +182,7 @@ export function parseBatchArgs(): BatchCliOptions {
         process.exit(2);
       }
       id = args[++i];
+      idCount++;
     } else if (a === '--search' || a === '--find') {
       if (i + 1 >= args.length || args[i + 1]!.startsWith('--')) {
         console.error(`❌ 参数错误: ${a} 缺少关键词参数`);
@@ -273,6 +273,12 @@ export function parseBatchArgs(): BatchCliOptions {
     process.exit(2);
   }
 
+  const overrideProblem = verificationOverrideProblem({ id, skipVerify, strictVerify });
+  if (overrideProblem || (skipVerify && idCount !== 1)) {
+    console.error(`❌ 参数错误: ${overrideProblem ?? '--skip-verify 必须与单个明确的 --id <articleId> 配合'}`);
+    process.exit(2);
+  }
+
   // 严格门禁：--refresh-content 必须与 --id 配合，防止全量覆盖已有稿件
   if (refreshContent && !id) {
     console.error('❌ 参数错误: --refresh-content 必须与 --id <articleId> 配合使用 (避免全量重建已有稿件)');
@@ -286,6 +292,20 @@ export function parseBatchArgs(): BatchCliOptions {
   }
 
   return { dryRun, keepalive, verify, skipVerify, strictVerify, retryQuarantined, repair, refreshContent, id, search, latest, limit, batch, days, source, titleOverride, titlesFile, titleMap };
+}
+
+export function sanitizePublisherLog(message: unknown): string {
+  return String(message ?? '')
+    .replace(/https?:\/\/[^\s<>"'`，。；！？（）【】「」『』]+/gi, url =>
+      url.split(/[?#]/, 1)[0]!.replace(/^(https?:\/\/)[^/\s]*@/i, '$1'))
+    .replace(/\b(token|access_token|api[_-]?key|signature|sig|pass(?:word|wd)|auth|authorization|session[_-]?id)(=|%3d)[^&\s"'<>]+/gi, '$1$2***')
+    .replace(/\b(cookie\s*[:=]\s*)[^\r\n]+/gi, '$1***');
+}
+
+function verificationOverrideProblem(options: Pick<BatchCliOptions, 'id' | 'skipVerify' | 'strictVerify'>): string | undefined {
+  if (!options.skipVerify) return;
+  if (!options.id?.trim()) return '--skip-verify 必须与单个明确的 --id <articleId> 配合';
+  if (options.strictVerify) return '--skip-verify 与 --strict-verify 不能同时使用';
 }
 
 // -----------------------------------------------------------------------------
@@ -544,35 +564,77 @@ export interface ConnectedHome {
   token: string;
 }
 
-export async function findEdgeDebugPort(targetProfileDir: string): Promise<number | null> {
-  try {
-    const { execFileSync } = await import('node:child_process');
-    const ps = '$p = Get-CimInstance Win32_Process -Filter "name=\'msedge.exe\'" | Select-Object ProcessId, CommandLine; $p | ConvertTo-Json -Compress';
-    const output = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
-      timeout: 10_000,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+const windowsBrowserFilter = `Name='msedge.exe' OR Name='chrome.exe'`;
 
-    if (!output || output.trim() === '') return null;
-    const parsed = JSON.parse(output.trim());
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    const normTarget = path.resolve(targetProfileDir).toLowerCase();
-
-    for (const proc of list) {
-      const cmd = proc?.CommandLine || '';
-      const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
-      if (mDir) {
-        const rawDir = mDir[1] || mDir[2] || '';
-        const normDir = path.resolve(rawDir).toLowerCase();
-        if (normDir === normTarget) {
-          const mPort = cmd.match(/--remote-debugging-port=(\d+)/i);
-          if (mPort) return parseInt(mPort[1]!, 10);
-        }
+/** 按 Windows 引号和反斜杠规则读取独立参数，避免把其它参数中的文字当作开关。 */
+export function matchWindowsBrowserProfile(commandLine: string, profileDir: string): { debugPort: number | null } | null {
+  const args: string[] = [];
+  let argument = '';
+  let inQuotes = false;
+  let skipQuoteAt = -1;
+  for (const match of commandLine.matchAll(/(\\*)"|[ \t]+|[^"\\ \t]+|\\+/g)) {
+    const [part, backslashes] = match;
+    if (match.index === skipQuoteAt) continue;
+    if (backslashes !== undefined) {
+      argument += '\\'.repeat(Math.floor(backslashes.length / 2));
+      if (backslashes.length % 2 !== 0) {
+        argument += '"';
+      } else if (inQuotes && commandLine[match.index + part.length] === '"') {
+        argument += '"';
+        skipQuoteAt = match.index + part.length;
+      } else {
+        inQuotes = !inQuotes;
       }
+    } else if (!inQuotes && /^[ \t]/.test(part)) {
+      if (argument) args.push(argument);
+      argument = '';
+    } else {
+      argument += part;
     }
-  } catch {}
-  return null;
+  }
+  if (inQuotes) return null;
+  if (argument) args.push(argument);
+
+  const switches = args.slice(1);
+  const separator = switches.indexOf('--');
+  if (separator >= 0) switches.length = separator;
+  const profiles = switches.filter(arg => /^(?:--?|\/)user-data-dir(?:=|$)/i.test(arg));
+  if (profiles.length !== 1) return null;
+  const directory = profiles[0]!.match(/^[^=]+=(.*)$/s)?.[1];
+  if (!directory || !path.win32.isAbsolute(directory) || path.win32.parse(directory).root.length === 1) return null;
+  if (path.win32.resolve(directory).toLowerCase() !== path.win32.resolve(profileDir).toLowerCase()) return null;
+
+  const ports = switches.filter(arg => /^(?:--?|\/)remote-debugging-port(?:=|$)/i.test(arg));
+  const debugPort = ports.length === 1 ? parseDebugPort(ports[0]!.match(/=(\d+)$/)?.[1]) : null;
+  return { debugPort };
+}
+
+function parseDebugPort(value: string | undefined): number | null {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const port = Number(value);
+  return port > 0 && port <= 65_535 ? port : null;
+}
+
+function findWindowsBrowserProcesses(profileDir: string) {
+  if (process.platform !== 'win32') return [];
+  try {
+    const script = [
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      `$rows = Get-CimInstance Win32_Process -Filter "${windowsBrowserFilter}" | Select-Object ProcessId, CommandLine, @{Name='Started'; Expression={$_.CreationDate.ToUniversalTime().Ticks.ToString()}}`,
+      'ConvertTo-Json -InputObject @($rows) -Compress',
+    ].join('\n');
+    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { timeout: 10_000, encoding: 'utf-8' });
+    if (output.status !== 0 || !output.stdout.trim()) return [];
+    const processes = JSON.parse(output.stdout) as Array<{ ProcessId: number; CommandLine?: string; Started?: string }>;
+    return processes.flatMap(proc => {
+      const match = matchWindowsBrowserProfile(proc.CommandLine || '', profileDir);
+      return match && Number.isSafeInteger(proc.ProcessId) && proc.ProcessId > 0 && proc.Started && /^\d+$/.test(proc.Started)
+        ? [{ pid: proc.ProcessId, started: proc.Started, debugPort: match.debugPort }]
+        : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -592,32 +654,26 @@ export function isOfficialHomeTargetUrl(rawUrl: string): boolean {
 
 /**
  * 专用 Profile 的调试端口可能“进程还在、CDP 已无响应”（浏览器卡死或代理拦截）。
- * 此时按未运行处理：只终止 user-data-dir 精确等于专用 Profile 的 Edge 进程，
- * 再由启动逻辑重新拉起常驻实例。绝不触碰用户其它 Edge 窗口。
+ * 只终止 user-data-dir 精确匹配的 Windows 浏览器进程，终止前复核进程启动时间。
  */
 export function terminateDedicatedBrowser(profileDir: string): number {
-  if (process.platform !== 'win32') return 0;
+  const processes = findWindowsBrowserProcesses(profileDir);
+  if (processes.length === 0) return 0;
   try {
-    const target = path.resolve(profileDir).replace(/'/g, "''");
+    const identities = processes.map(({ pid, started }) => `@{ Id = ${pid}; Started = '${started}' }`);
     const script = [
-      `$target = '${target}'`,
-      "$procs = Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\"",
+      `$identities = @(${identities.join(', ')})`,
       '$killed = 0',
-      'foreach ($p in $procs) {',
-      '  $cmd = $p.CommandLine',
-      '  if (-not $cmd) { continue }',
-      '  if ($cmd.ToLower().Contains($target.ToLower())) {',
+      'foreach ($identity in $identities) {',
+      `  $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($identity.Id) AND (${windowsBrowserFilter})"`,
+      '  if ($p -and $p.CreationDate.ToUniversalTime().Ticks.ToString() -eq $identity.Started) {',
       '    try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $killed++ } catch {}',
       '  }',
       '}',
       'Write-Output $killed',
     ].join('\n');
-    const output = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], {
-      encoding: 'utf-8',
-      timeout: 15_000,
-    });
-    const count = parseInt((output.stdout || '').trim(), 10);
-    return Number.isFinite(count) ? count : 0;
+    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf-8', timeout: 15_000 });
+    return output.status === 0 ? Number(output.stdout.trim()) || 0 : 0;
   } catch {
     return 0;
   }
@@ -638,11 +694,24 @@ async function fetchCdpVersion(port: number, timeoutMs = 2500): Promise<any | nu
   }
 }
 
+/** 动态端口须同时匹配专用 Profile 记录的浏览器 WebSocket 路径，避免误连复用端口。 */
+async function fetchProfileCdpVersion(profileDir: string) {
+  try {
+    const [portText, socketPath] = fs.readFileSync(path.join(profileDir, 'DevToolsActivePort'), 'utf-8').trim().split(/\r?\n/);
+    const port = parseDebugPort(portText);
+    if (!port || !socketPath?.startsWith('/devtools/browser/')) return null;
+    const version = await fetchCdpVersion(port);
+    return new URL(version?.webSocketDebuggerUrl).pathname === socketPath ? { port, version } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 轮询等待调试端口真正可用（浏览器冷启动时端口可能晚于进程出现）。 */
-async function waitForCdpVersion(port: number, timeoutMs: number): Promise<any | null> {
+async function waitForCdpVersion(profileDir: string, port: number | null, timeoutMs: number): Promise<any | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const version = await fetchCdpVersion(port);
+    const version = port ? await fetchCdpVersion(port) : (await fetchProfileCdpVersion(profileDir))?.version;
     if (version?.webSocketDebuggerUrl) return version;
     await sleep(500);
   }
@@ -661,14 +730,15 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
   const profileDir = getDefaultProfileDir();
   let cdp: CdpConnection | undefined;
 
-  let port = await findEdgeDebugPort(profileDir);
-  if (!port) {
-    port = await findExistingChromeDebugPort(profileDir);
-  }
+  const ports = new Set(findWindowsBrowserProcesses(profileDir).map(proc => proc.debugPort).filter(port => port !== null));
+  const fixedPort = ports.size === 1 ? [...ports][0]! : null;
+  const profileEndpoint = fixedPort ? null : await fetchProfileCdpVersion(profileDir);
+  const port = fixedPort ?? profileEndpoint?.port;
+  if (!port && ports.size > 1) throw new Error('[wechat-batch] 专用 Profile 有多个调试端口，无法确认应连接的浏览器');
 
   if (port) {
     // 先用轮询确认端口真的可服务，避免冷启动竞态把“还没起来”误判成“连不上”。
-    let version = await waitForCdpVersion(port, 3_000);
+    const version = profileEndpoint?.version ?? await waitForCdpVersion(profileDir, port, 3_000);
     if (version) {
       try {
         cdp = await CdpConnection.connect(version.webSocketDebuggerUrl, 12_000);
@@ -684,9 +754,9 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
         throw new Error(`[wechat-batch] 调试端口 ${port} 无法建立连接，且已禁用自动重启 (WECHAT_NO_BROWSER_AUTORESTART=1)`);
       }
       const killed = terminateDedicatedBrowser(profileDir);
+      if (!killed) throw new Error('[wechat-batch] 无法确认或终止专用 Profile 进程，已停止自动重启');
       console.warn(`[wechat-batch] 已终止专用 Profile 卡死进程 ${killed} 个，准备重新拉起`);
       await sleep(1_500);
-      port = undefined;
     }
   }
 
@@ -695,8 +765,8 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
     if (!chromePath) {
       throw new Error('[wechat-batch] 未找到可用的 Edge/Chrome 可执行文件，请设置 WECHAT_BROWSER_CHROME_PATH (需要 attention)');
     }
-    const freePort = await getFreePort();
-    console.log(`[wechat-batch] 专用 Profile 浏览器未运行，正在独立拉起常驻实例 (port: ${freePort})...`);
+    const freePort = process.platform === 'win32' ? await getFreePort() : 0;
+    console.log('[wechat-batch] 专用 Profile 浏览器未运行，正在独立拉起常驻实例...');
     const child = spawn(
       chromePath,
       [
@@ -715,12 +785,12 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
     child.unref();
 
     // 冷启动时端口可能明显晚于进程出现；轮询 45 秒，避免一次过早判断就失败。
-    const version = await waitForCdpVersion(freePort, 45_000);
+    const version = await waitForCdpVersion(profileDir, freePort || null, 45_000);
     if (!version?.webSocketDebuggerUrl) {
-      throw new Error(`[wechat-batch] 专用浏览器已启动但调试端口 ${freePort} 在 45 秒内未就绪`);
+      throw new Error('[wechat-batch] 专用浏览器已启动但调试端口在 45 秒内未就绪');
     }
     cdp = await CdpConnection.connect(version.webSocketDebuggerUrl, 12_000);
-    console.log(`[wechat-batch] ✅ 已独立拉起并连接专用浏览器调试端口: ${freePort}`);
+    console.log('[wechat-batch] ✅ 已独立拉起并连接专用浏览器调试端口');
   }
 
   if (!cdp) {
@@ -1051,7 +1121,7 @@ export async function processSingleArticle(
 
     if (item.appmsgid) {
       const editUrl = buildWechatEditUrl(item.appmsgid, token);
-      console.log(`[wechat-batch] 正在原草稿上打开编辑: ${sanitizeUrlForLog(editUrl)}`);
+      console.log(`[wechat-batch] 正在打开原草稿 [${item.id}] appmsgid=${item.appmsgid}`);
       const created = await cdp.send<{ targetId: string }>('Target.createTarget', { url: editUrl });
       editorTargetId = created.targetId;
     } else {
@@ -1343,7 +1413,7 @@ export async function processSingleArticle(
       const urlObj = new URL(reloadedHref);
       const reloadedId = urlObj.searchParams.get('appmsgid');
       if (reloadedId !== String(savedAppmsgid)) {
-        throw new Error(`重开页面 URL appmsgid (${reloadedId}) 与目标 ID (${savedAppmsgid}) 不符: ${reloadedHref}`);
+        throw new Error(`重开页面路径 (${urlObj.pathname}) 的 appmsgid 与目标 ID (${savedAppmsgid}) 不符`);
       }
 
       const inspection = await inspectEditorFeatures(reopenSession);
@@ -1457,7 +1527,7 @@ export async function processSingleArticle(
       error: isAllVerified ? undefined : '保存后独立标签重开复验未全部满足严格证据要求',
     };
   } catch (err: any) {
-    const errMsg = err?.message || String(err);
+    const errMsg = sanitizePublisherLog(err?.message || err);
     console.error(`[wechat-batch] ❌ 本篇处理异常:`, errMsg);
     if (!options.dryRun && (errMsg.includes('unsupported-message-type') || errMsg.includes('ret=320005')) && item.appmsgid) {
       try {
@@ -1484,7 +1554,7 @@ export async function processSingleArticle(
           }
         }
       } catch (recoveryError: any) {
-        console.error(`[wechat-batch] 自动保存 ID 核对未完成: ${recoveryError.message}`);
+        console.error(`[wechat-batch] 自动保存 ID 核对未完成: ${sanitizePublisherLog(recoveryError?.message || recoveryError)}`);
       } finally {
         if (recoveryTarget) await cdp.send('Target.closeTarget', { targetId: recoveryTarget });
       }
@@ -1492,7 +1562,7 @@ export async function processSingleArticle(
     if (editorTargetId && connected.cdp) {
       try { await connected.cdp.send('Target.closeTarget', { targetId: editorTargetId }); } catch {}
     }
-    return { success: false, verified: false, error: err?.message || String(err) };
+    return { success: false, verified: false, error: errMsg };
   } finally {
     if (renderResult) {
       try { renderResult.cleanup(); } catch {}
@@ -1503,8 +1573,9 @@ export async function processSingleArticle(
 export type KeepaliveStatus = 'healthy' | 'needs-qr' | 'unknown';
 
 export interface KeepaliveObservation {
+  /** 仅在取得同次响应的 HTTP 状态码时填写。 */
   httpStatus?: number;
-  /** 最终官方 origin + pathname，不含 query/token。 */
+  /** 实际最终 origin + pathname，不含 query/token。 */
   finalUrl?: string;
   /** 仅用于纯函数测试兼容输入；生产探针绝不返回 HTML。 */
   html?: string;
@@ -1528,31 +1599,24 @@ export const KEEPALIVE_EXIT_CODES: Record<KeepaliveStatus, number> = {
 };
 
 /**
- * 三态判定（纯函数）。观测对象仅携带同一次 fetch 的状态、脱敏最终路径和页面标记布尔值，
- * 不把响应 HTML、query 或 token 值返回 Node：
- * - healthy: HTTP 2xx + 官方 HTTPS 后台首页 path + token 存在 + 后台菜单标记；
- * - needs-qr: HTTP 2xx + 明确 loginpage path 优先，或后台页缺少 home marker 且存在 login_frame；
- * - unknown: 网络/CDP 错误、非整数/非 2xx、非官方 URL、未知/维护页面。
- * 不读取 Cookie expiry，也不要求任何有效期变化。
+ * 三态依据实际最终 URL 和页面标记。观测到的非 2xx 响应判为 unknown；
+ * 浏览器未提供状态码时，仍可依据官方页面的登录或后台证据判定。
  */
 export function classifyKeepaliveObservation(observation: KeepaliveObservation): KeepaliveClassification {
   const { httpStatus, finalUrl, html, hasToken: observedHasToken, hasHomeMenu: observedHomeMenu, hasLoginFrame: observedLoginFrame, hasAuthRejected: observedAuthRejected, error } = observation;
   if (error) return { status: 'unknown', reason: 'network-or-cdp-error' };
-  if (
-    typeof httpStatus !== 'number' || !Number.isInteger(httpStatus) || !Number.isFinite(httpStatus) ||
-    typeof finalUrl !== 'string' || finalUrl === ''
-  ) {
+  if (typeof finalUrl !== 'string' || finalUrl === '' || (httpStatus !== undefined && !Number.isInteger(httpStatus))) {
     return { status: 'unknown', reason: 'incomplete-observation' };
   }
   // Legacy/fake observations may provide HTML; production probes provide only booleans.
   const hasHomeMenu = typeof observedHomeMenu === 'boolean' ? observedHomeMenu : typeof html === 'string' && html.includes('new-creation__menu');
   const hasLoginFrame = typeof observedLoginFrame === 'boolean' ? observedLoginFrame : typeof html === 'string' && /\bid\s*=\s*(?:"login_frame"|'login_frame'|login_frame)(?=[\s>])/i.test(html);
-  const hasTokenFromUrl = typeof observedHasToken === 'boolean' ? observedHasToken : undefined;
   const hasAuthRejected = typeof observedAuthRejected === 'boolean'
     ? observedAuthRejected
     : typeof html === 'string' && /登录超时/.test(html);
-  if (httpStatus === 429) return { status: 'unknown', reason: 'http-429' };
-  if (httpStatus < 200 || httpStatus >= 300) return { status: 'unknown', reason: `http-${httpStatus}` };
+  if (httpStatus !== undefined && (httpStatus < 200 || httpStatus >= 300)) {
+    return { status: 'unknown', reason: `http-${httpStatus}` };
+  }
 
   let final: URL;
   try {
@@ -1626,21 +1690,13 @@ const KEEPALIVE_PROBE_EXPRESSION = `(async () => {
       cache: 'no-store',
       signal: controller.signal,
     });
+    const final = new URL(res.url);
+    const finalUrl = final.origin + final.pathname;
+    const hasToken = /[?&]token=\\d+/.test(final.search);
     const html = await res.text();
-    let finalUrl = pageOrigin;
-    let hasToken = false;
-    let hasHomeMenu = false;
-    let hasLoginFrame = false;
-    try {
-      const final = new URL(res.url || pageOrigin);
-      finalUrl = final.origin + final.pathname;
-      hasToken = /[?&]token=\\d+/.test(final.search);
-    } catch {
-      finalUrl = pageOrigin;
-    }
     // 只在页面上下文检查结构标记，不把响应 HTML/查询串/token 返回 Node。
-    hasHomeMenu = html.includes('new-creation__menu');
-    hasLoginFrame = /\\bid\\s*=\\s*(?:"login_frame"|'login_frame'|login_frame)(?=[\\s>])/i.test(html);
+    const hasHomeMenu = html.includes('new-creation__menu');
+    const hasLoginFrame = /\\bid\\s*=\\s*(?:"login_frame"|'login_frame'|login_frame)(?=[\\s>])/i.test(html);
     // 受保护入口若返回平台明确认证拒绝，说明会话已失效；仅在缺少 home marker 时才采信。
     const hasAuthRejected = /登录超时/.test(html);
     return { httpStatus: res.status, finalUrl, hasToken, hasHomeMenu, hasLoginFrame, hasAuthRejected };
@@ -1663,9 +1719,8 @@ export async function observeKeepalivePage(session: EditorSession): Promise<Keep
 
 /**
  * 以“真实导航 + 页面状态”判定登录态：开一个任务自有标签访问官方首页，
- * 等文档加载完成，读取最终 pathname、是否带 token、是否出现后台菜单/登录框，
- * 结束后关闭标签。相比页内 fetch，这条路与用户实际打开后台的行为一致，
- * 不会因缺少 token 查询串或 Referer 被服务端误判成登录超时。
+ * 等文档加载完成，读取实际最终 origin、路径和页面标记。
+ * 同一文档的导航性能记录有响应状态码才报告，结束后关闭探测标签。
  */
 export async function probeKeepaliveByNavigation(cdp: any): Promise<KeepaliveObservation> {
   let targetId: string | undefined;
@@ -1686,9 +1741,13 @@ export async function probeKeepaliveByNavigation(cdp: any): Promise<KeepaliveObs
           {
             expression: `(() => {
               const text = document.body ? (document.body.innerText || '') : '';
+              const navigation = performance.getEntriesByType('navigation')[0];
+              const sameDocument = navigation && navigation.name.split('#')[0] === location.href.split('#')[0];
+              const status = sameDocument ? navigation.responseStatus : undefined;
               return {
                 ready: document.readyState,
-                path: location.pathname,
+                finalUrl: location.origin + location.pathname,
+                httpStatus: Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
                 hasToken: /[?&]token=\\d+/.test(location.search),
                 hasHomeMenu: Boolean(document.querySelector('.new-creation__menu')),
                 hasLoginFrame: Boolean(document.querySelector('#login_frame')) ||
@@ -1703,23 +1762,13 @@ export async function probeKeepaliveByNavigation(cdp: any): Promise<KeepaliveObs
         .catch(() => null);
       const value = evaluated?.result?.value;
       if (!value || value.ready !== 'complete') continue;
-      const path = String(value.path || '');
-      const rootLogin = path === '/' && Boolean(value.hasLoginFrame);
-      if (!path.startsWith('/cgi-bin/') && !rootLogin) continue;
-      observation = {
-        httpStatus: 200,
-        finalUrl: `https://mp.weixin.qq.com${path}`,
-        hasToken: Boolean(value.hasToken),
-        hasHomeMenu: Boolean(value.hasHomeMenu),
-        hasLoginFrame: Boolean(value.hasLoginFrame),
-        hasAuthRejected: Boolean(value.hasAuthRejected),
-      };
-      const settled =
-        rootLogin ||
-        path.startsWith('/cgi-bin/home') ||
-        path.startsWith('/cgi-bin/loginpage') ||
-        path.startsWith('/cgi-bin/mpqrconnect');
-      if (settled) break;
+      if (typeof value.finalUrl !== 'string') return { error: 'probe-final-url-unavailable' };
+      // 新标签刚建立时可能仍是 about:blank 等尚未导航的文档。
+      if (value.finalUrl.startsWith('null')) continue;
+      const { ready: _ready, ...page } = value as KeepaliveObservation & { ready: string };
+      observation = page;
+      const verdict = classifyKeepaliveObservation(page);
+      if (verdict.status !== 'unknown' || verdict.reason === 'non-official-final-url' || verdict.reason.startsWith('http-')) break;
     }
     return observation ?? { error: 'probe-tab-not-ready' };
   } catch (err: any) {
@@ -1792,7 +1841,8 @@ export async function runKeepaliveSession(dependencies: KeepaliveDependencies = 
     recordTelemetry(verdict.status, verdict.reason, observation.httpStatus);
 
     if (verdict.status === 'healthy') {
-      log(`[wechat-batch] keepalive-status=healthy (HTTP ${observation.httpStatus}, 官方后台首页标记正常)`);
+      const status = observation.httpStatus === undefined ? '' : `HTTP ${observation.httpStatus}, `;
+      log(`[wechat-batch] keepalive-status=healthy (${status}官方后台首页标记正常)`);
     } else if (verdict.status === 'needs-qr') {
       log('[wechat-batch] keepalive-status=needs-qr (检测到明确登录页，请在专用浏览器中人工扫码续期)');
     } else {
@@ -1823,6 +1873,12 @@ const pipelineCorrections: {
 };
 
 export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs()): Promise<number> {
+  const overrideProblem = verificationOverrideProblem(options);
+  if (overrideProblem) {
+    console.error(`❌ 参数错误: ${overrideProblem}`);
+    return 2;
+  }
+
   console.log(`================================================================`);
   console.log(`[wechat-batch] 微信公众号草稿箱在原草稿更新与发布引擎 (Safe Spine + E 接线)`);
   console.log(`  模式: ${options.dryRun ? 'DRY-RUN (纯读演练)' : options.keepalive ? 'KEEPALIVE (轻量登录态保活)' : options.repair ? 'REPAIR (原稿精修)' : 'FULL-PIPELINE'}`);
@@ -1860,7 +1916,7 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
     // 加载私有内容修正映射 (源文件保持只读，仅对内存读取结果做逐字替换)
     const contentCorrections = loadContentCorrections();
     const correctedMarkdownById = new Map<string, string>();
-    for (const [articleId, rules] of Object.entries(contentCorrections.map)) {
+    for (const articleId of Object.keys(contentCorrections.map)) {
       const record = catalog.articles.find(a => a.id === articleId);
       if (!record?.fullPath || !fs.existsSync(record.fullPath)) continue;
       const raw = fs.readFileSync(record.fullPath, 'utf-8');
@@ -1987,46 +2043,30 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
       candidates = candidates.filter(item => !duplicates.has(item.id));
     }
 
-    // 身份级判重（2026-12-06）：同一论文的改写稿内容指纹不同，仅靠 compositeHash 会漏。
-    // 这里按主 DOI 行 + arXiv 编号与已确立文章比对；命中默认暂扣，需 --id 显式放行或改走旧稿重建。
-    const identityCandidates = candidates
-      .map(item => {
-        const markdown =
-          pipelineCorrections.correctedMarkdownById.get(item.id) ??
-          (fs.existsSync(item.fullPath) ? fs.readFileSync(item.fullPath, 'utf-8') : '');
-        return { id: item.id, markdown };
-      })
-      .filter(x => x.markdown);
-    const identityExisting = catalog.articles
-      .filter(a => a.appmsgid && a.fullPath && fs.existsSync(a.fullPath))
-      .map(a => ({
-        id: a.id,
-        markdown:
-          pipelineCorrections.correctedMarkdownById.get(a.id) ?? fs.readFileSync(a.fullPath!, 'utf-8'),
-      }));
-    const identifierCollisions = findIdentifierCollisions(identityCandidates, identityExisting);
-    if (identifierCollisions.length > 0) {
-      const collisionByCandidate = new Map(identifierCollisions.map(c => [c.candidateId, c]));
-      let heldIdentityDuplicates = 0;
-      candidates = candidates.filter(item => {
-        const collision = collisionByCandidate.get(item.id);
-        if (!collision) return true;
-        if (options.id === item.id) {
-          console.warn(
-            `[wechat-batch] ⚠️ 显式 --id 放行同论文稿件 [${item.id}]（与 ${collision.existingId} 共享 ${collision.sharedKeys.join(', ')}）`
-          );
-          return true;
-        }
-        heldIdentityDuplicates++;
-        console.warn(
-          `[wechat-batch] ⏸ 同论文重复风险 [${item.id}]：与已确立 ${collision.existingId} 共享 ${collision.sharedKeys.join(', ')}；默认不新建。`
-        );
-        return false;
+    const creates = candidates.filter(item => planArticleAction(item, options, legacyBaseline).action === 'create');
+    if (creates.length > 0) {
+      const readIdentity = (item: DraftStateRecord) => ({
+        id: item.id,
+        markdown: correctedMarkdownById.get(item.id) ??
+          (item.fullPath && fs.existsSync(item.fullPath) ? fs.readFileSync(item.fullPath, 'utf-8') : ''),
       });
-      if (heldIdentityDuplicates > 0) {
-        console.log(
-          `[wechat-batch] ℹ️ 已暂扣 ${heldIdentityDuplicates} 篇身份重复稿；确认要发用 --id 显式指定，更新旧稿用 --refresh-content --id <旧ID>。`
-        );
+      const existing = catalog.articles.filter(item => item.appmsgid || item.candidateAppmsgids?.length);
+      const existingIds = new Set(existing.map(item => item.id));
+      const collisions = findIdentifierCollisions(creates.map(readIdentity), existing.map(readIdentity));
+      const held = new Set<string>();
+      for (const { candidateId, existingId, sharedKeys } of collisions) {
+        const peer = existingIds.has(existingId) ? '有草稿或候选保存 ID 的' : '本轮新建候选';
+        const details = `[${candidateId}] 与${peer} [${existingId}] 共享 ${sharedKeys.join(', ')}`;
+        if (options.id === candidateId) {
+          console.warn(`[wechat-batch] ⚠️ 同论文重复风险 ${details}；已显式指定 --id，继续其它检查。`);
+        } else {
+          held.add(candidateId);
+          console.warn(`[wechat-batch] ⏸ 同论文重复风险 ${details}；默认暂扣新建。`);
+        }
+      }
+      if (held.size > 0) {
+        candidates = candidates.filter(item => !held.has(item.id));
+        console.log(`[wechat-batch] ℹ️ 已暂扣 ${held.size} 篇身份重复稿。确认需要另建时，请用 --id <新ID> 指定。--refresh-content --id <旧ID> 会读取旧 ID 自己的源文件并重建原草稿。`);
       }
     }
 
@@ -2060,7 +2100,7 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
     // 页脚同行、裸 URL、旧文案等规范化未命中情形给出显式警告，避免静默发出旧页脚。
     let auditBlockedCount = 0;
     candidates = candidates.filter(item => {
-      let md = pipelineCorrections.correctedMarkdownById.get(item.id);
+      let md = correctedMarkdownById.get(item.id);
       if (md === undefined && fs.existsSync(item.fullPath)) md = fs.readFileSync(item.fullPath, 'utf-8');
       if (!md) return true;
       const audit = auditArticleMarkdown(md);
@@ -2111,12 +2151,12 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
           console.log(`    [needs-title] ${titleProblem}`);
           if (c.fullPath && fs.existsSync(c.fullPath)) {
             try {
-              const snippetLines = fs.readFileSync(c.fullPath, 'utf-8')
+              const snippetLines = sanitizePublisherLog(fs.readFileSync(c.fullPath, 'utf-8')
                 .split('\n')
                 .map(l => l.trim())
                 .filter(l => l && !l.startsWith('#'))
                 .slice(0, 2)
-                .join(' ');
+                .join(' '));
               if (snippetLines) {
                 console.log(`    内容摘要: ${snippetLines.slice(0, 120)}${snippetLines.length > 120 ? '...' : ''}`);
               }
@@ -2141,11 +2181,12 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
         for (const r of reports) {
           const icon = r.status === 'pass' ? '✅ PASS' : r.status === 'warn' ? '⚠️ WARN' : '❌ FAIL';
           console.log(`${icon} [${r.articleId}] ${r.extracted.articleTitle}`);
-          for (const d of r.doiChecks) console.log(`    [DOI] ${d.doi} -> ${d.status}: ${d.message}`);
-          for (const a of r.arxivChecks) console.log(`    [arXiv] ${a.arxivId} -> ${a.status}: ${a.message}`);
-          for (const u of r.urlChecks) console.log(`    [URL] ${u.url} -> ${u.status}: ${u.message}`);
-          for (const e of r.errors) console.error(`    ❌ ${e}`);
-          for (const w of r.warnings) console.warn(`    ⚠️ ${w}`);
+          for (const d of r.doiChecks) console.log(`    [DOI] ${d.doi} -> ${d.status}: ${sanitizePublisherLog(d.message)}`);
+          for (const a of r.arxivChecks) console.log(`    [arXiv] ${a.arxivId} -> ${a.status}: ${sanitizePublisherLog(a.message)}`);
+          for (const u of r.urlChecks) console.log(`    [URL] ${sanitizePublisherLog(u.url)} -> ${u.status}: ${sanitizePublisherLog(u.message)}`);
+          for (const e of r.errors) console.error(`    ❌ ${sanitizePublisherLog(e)}`);
+          for (const w of r.warnings) console.warn(`    ⚠️ ${sanitizePublisherLog(w)}`);
+          if (r.status === 'warn' && !options.strictVerify) console.warn('    正文写入将暂扣；请先核实原文。');
           if (r.status === 'fail' || (options.strictVerify && r.status === 'warn')) verifyFail++;
         }
         if (verifyFail > 0) {
@@ -2158,37 +2199,45 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
       return 0;
     }
 
-    // 正式写入前：默认并行核查待写入正文篇目的真实性、DOI、arXiv 与原文链接，防止虚假或残缺推文进入草稿箱
-    let verifiedCandidates = candidates;
-    let preVerifyFailCount = 0;
-    if (!options.skipVerify) {
-      const toVerify = candidates.filter(c => planArticleAction(c, options, legacyBaseline).action !== 'repair');
-      if (toVerify.length > 0) {
+    // 正文写入需要在线核查通过；明确人工核实后可跳过在线部分，本地结构和图片仍须通过。
+    const toVerify = candidates.filter(c => planArticleAction(c, options, legacyBaseline).action !== 'repair');
+    const verificationBlocked = new Set<string>();
+    if (toVerify.length > 0) {
+      const manualOverride = options.skipVerify === true && toVerify.length === 1 && toVerify[0]!.id === options.id;
+      if (options.skipVerify && !manualOverride) {
+        console.error('❌ [wechat-batch] --skip-verify 只能用于已明确指定的单篇正文写入。');
+        return 2;
+      }
+      if (manualOverride) {
+        console.warn(`[wechat-batch] ⚠️ [${options.id}] 使用人工核实放行，仅执行本地正文和图片校验。`);
+      } else {
         console.log(`[wechat-batch] 正在执行前置推文真实性与 DOI/arXiv/链接核查 (${toVerify.length} 篇)...`);
-        const reports = await Promise.all(
-          toVerify.map(c => verifyArticleTruth(c.fullPath, { articleId: c.id, markdownOverride: correctedMarkdownById.get(c.id) }))
-        );
-        const reportMap = new Map(reports.map(r => [r.articleId!, r]));
-        verifiedCandidates = candidates.filter(c => {
-          const rep = reportMap.get(c.id);
-          if (!rep) return true;
-          const isBlocked = rep.status === 'fail' || (options.strictVerify && rep.status === 'warn');
-          if (isBlocked) {
-            preVerifyFailCount++;
-            console.error(`❌ [wechat-batch] 拦截问题推文 [${c.id}] (${c.file}):`);
-            for (const e of rep.errors) console.error(`    错误: ${e}`);
-            for (const w of rep.warnings) console.error(`    警告: ${w}`);
-            return false;
+      }
+      const reports = await Promise.all(toVerify.map(async c => ({
+        article: c,
+        report: await verifyArticleTruth(c.fullPath, {
+          articleId: c.id,
+          markdownOverride: correctedMarkdownById.get(c.id),
+          offline: manualOverride,
+        }),
+      })));
+      for (const { article, report } of reports) {
+        if (report.status === 'fail' || (!manualOverride && report.status === 'warn')) {
+          verificationBlocked.add(article.id);
+          console.error(`[wechat-batch] ⛔ 核查 ${report.status.toUpperCase()}，暂扣正文写入 [${article.id}] (${article.file})`);
+          for (const error of report.errors) console.error(`    错误: ${sanitizePublisherLog(error)}`);
+          for (const warning of report.warnings) console.error(`    警告: ${sanitizePublisherLog(warning)}`);
+          if (report.status === 'warn') {
+            console.error(`    官网核实确认后可用 --id ${article.id} --skip-verify；如内容有误，修正后重新核查。`);
           }
-          if (rep.status === 'warn') {
-            console.warn(`⚠️ [wechat-batch] 真实性核查警告 [${c.id}]: ${rep.warnings.join('; ')}`);
-          } else {
-            console.log(`✅ [wechat-batch] 真实性核查通过 [${c.id}] (DOI:${rep.doiChecks.length} arXiv:${rep.arxivChecks.length} URL:${rep.urlChecks.length})`);
-          }
-          return true;
-        });
+        } else if (manualOverride) {
+          for (const warning of report.warnings) console.warn(`    本地提示: ${sanitizePublisherLog(warning)}`);
+        } else {
+          console.log(`[wechat-batch] ✅ 真实性核查通过 [${article.id}] (DOI:${report.doiChecks.length} arXiv:${report.arxivChecks.length} URL:${report.urlChecks.length})`);
+        }
       }
     }
+    const verifiedCandidates = candidates.filter(c => !verificationBlocked.has(c.id));
 
     if (verifiedCandidates.length === 0) {
       console.error(`[wechat-batch] ❌ 全部待处理文章均未通过前置真实性/DOI 核查，未启动浏览器，退出。`);
@@ -2205,10 +2254,10 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
     }
 
     const connected = await connectOrCreateHomeSession();
-    console.log(`[wechat-batch] ✅ 公众号后台会话就绪，Token: ***${connected.token.slice(-4)}`);
+    console.log(`[wechat-batch] ✅ 公众号后台会话就绪`);
 
     let successCount = 0;
-    let failCount = preVerifyFailCount;
+    let failCount = verificationBlocked.size;
 
     for (let i = 0; i < verifiedCandidates.length; i++) {
       const item = verifiedCandidates[i]!;
@@ -2216,10 +2265,17 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
       console.log(`[wechat-batch] 进度 [${i + 1}/${verifiedCandidates.length}] 处理: ${item.id} (appmsgid: ${item.appmsgid || '新建'})`);
 
       let res = await processSingleArticle(item, connected, options, legacyBaseline);
+      let processedItem = item;
       if (!res.success && isTransientPublishFailure(res.error)) {
-        console.warn(`[wechat-batch] ⚠️ 瞬时故障（封面/CDN/页面加载），3 秒后重试一次: ${res.error}`);
-        await sleep(3_000);
-        res = await processSingleArticle(item, connected, options, legacyBaseline);
+        const retry = resolvePublishRetry(item);
+        if ('item' in retry) {
+          processedItem = retry.item;
+          console.warn(`[wechat-batch] ⚠️ 瞬时故障，3 秒后在原草稿 ${processedItem.appmsgid} 重试一次: ${res.error}`);
+          await sleep(3_000);
+          res = await processSingleArticle(processedItem, connected, options, legacyBaseline);
+        } else {
+          console.warn(`[wechat-batch] ⏸ 暂扣新建 [${item.id}]：${retry.reason}。原错误: ${res.error}`);
+        }
       }
       if (res.success) {
         successCount++;
@@ -2230,7 +2286,7 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
         failCount++;
         if (/draft-unopenable/.test(String(res.error || ''))) {
           try {
-            const q = recordUnopenableFailure(quarantineFile, item.id, item.appmsgid || '', String(res.error || ''));
+            const q = recordUnopenableFailure(quarantineFile, processedItem.id, processedItem.appmsgid || '', String(res.error || ''));
             console.error(
               `[wechat-batch] ⛔ 已记录不可打开草稿 [${item.id}] appmsgid=${item.appmsgid || 'new'}：第 ${q.count} 次` +
                 `${q.quarantined ? '，达到隔离阈值，后续批次将自动跳过' : ''}`
@@ -2262,11 +2318,40 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
   }
 }
 
+/** 新建可能已经触发微信自动保存。只有持久化映射能授权本轮重试，候选 ID 留待核对。 */
+export function resolvePublishRetry(
+  item: DraftStateRecord,
+  readHistory: typeof loadHistoryDatabase = loadHistoryDatabase,
+): { item: DraftStateRecord } | { reason: string } {
+  if (item.appmsgid) return { item };
+
+  try {
+    const history = readHistory();
+    const saved = history[item.id];
+    if (!saved?.appmsgid) {
+      return { reason: saved?.candidateAppmsgids.length
+        ? '持久化候选草稿 ID 尚待核对'
+        : '无已确认的持久化映射，无法排除微信已经自动保存' };
+    }
+    if (
+      !/^\d+$/.test(saved.appmsgid) || saved.fullPath !== item.fullPath || saved.unsupportedMessageType ||
+      saved.status === 'needs-reconcile' ||
+      saved.candidateAppmsgids.some(candidate => candidate.appmsgid !== saved.appmsgid) ||
+      Object.values(history).some(other => other.id !== item.id && other.appmsgid === saved.appmsgid)
+    ) {
+      return { reason: '持久化草稿映射存在冲突或待核对项' };
+    }
+    return { item: saved };
+  } catch {
+    return { reason: '无法读取持久化草稿证据' };
+  }
+}
+
 if (import.meta.main) {
   runBatchPipeline().then(exitCode => {
     process.exit(exitCode);
   }).catch(err => {
-    console.error('[wechat-batch] 致命崩溃:', err);
+    console.error('[wechat-batch] 致命崩溃:', sanitizePublisherLog(err?.message || err));
     process.exit(1);
   });
 }

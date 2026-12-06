@@ -10,6 +10,7 @@
         "baoyu-md": "^0.1.1",
         "jimp": "^1.6.1",
         "socks": "^2.8.9",
+        "undici": "^6.29.1",
       },
       "devDependencies": {
         "@types/bun": "^1.4.4",

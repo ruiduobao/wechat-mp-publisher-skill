@@ -22,9 +22,9 @@
 - **双层标题架构**：列表外显标题支持 ≤15 字语义短标题覆写（`--titles` / `bun run titles`），避免移动端被截断；正文首位始终保留完整学术/长文 `<h1>` 原标题，不截断、不重复。
 - **原生 HTML 复制粘贴与选区防抖**：在任务自有临时标签准备排版 HTML 并原生触发复制粘贴，轮询等待新正文真正替换旧正文；逐张通过带选区抖动重试的 `Input.insertText` 替换占位符，严禁直接修改正文 DOM 假冒模型更新。
 - **高清原图 CDP 直传与像素顺位校验**：自动转换大于 1MB 或非标准格式（如 WebP）图片，直接调用 `DOM.setFileInputFiles` 上传为微信官方 CDN 素材；保存重开后优先核对合法 qpic 域名 `/0`、`/640` 尺寸归一化，若微信去重或重签名改变 URL 路径，自动以 **32×32 RGBA 内存像素交叉 MAE** 检验内容与顺序无误。
-- **封面与官方原生名片**：支持正文首图裁剪封面及零正文图文章独立封面；支持插入与验证微信官方原生 `<mp-common-profile>` 名片组件居于正文末尾（新用户也可通过 `.env` 设为 `WECHAT_SKIP_PROFILE_CARD=1` 先跳过名片快速跑通）。
-- **保存后独立新标签物理重开复验**：保存取得 `appmsgid` 后立即持久化保全为 `saved-unverified`，关闭编辑页后新建独立标签页拉取同一草稿，严格核验文字、图片顺序与加载、首位唯一 H1、作者、外题、封面及名片 7 项指标，全部达标才推进指纹。
-- **前置论文真实性与 DOI/arXiv 在线核查**：每次同步前自动（或通过 `bun run verify` / `--check --verify`）并发调用 Crossref、doi.org Handles、arXiv Export API 与原文链接校验——自动核对 DOI 与 arXiv 编号是否真实存在、解析出来的真实论文标题是否与推文一致，直接拦截假 DOI、张冠李戴、死链、0 字节图片和 TODO 占位符。
+- **封面与原生名片**。支持从正文选封面或使用独立封面，正文可以零图。启用名片时，插入并验证文末微信原生 `<mp-common-profile>`。
+- **保存后独立重开复验**。保存取得 `appmsgid` 后先保全为 `saved-unverified`，再用独立新标签打开同一草稿。核对正文、布局、图片、首位唯一 H1、作者、外题、封面及启用的名片。完整写入通过复验后才推进已应用指纹。
+- **正文写入前核查**。通过 `--check --verify` 预检候选，检查提取的 DOI、arXiv 编号、原文链接及本地结构和配图。正式正文写入默认暂扣 `WARN` 与 `FAIL`。官方来源二次核验及单篇在线例外见[操作手册](references/operations.md#核查与二次核验)。
 - **高效本地批量同步**：正文粘贴与多图压缩预处理**并行重叠**执行，已知图片轮播草稿（`unsupported-message-type`）自动持久化记忆跳过，避免每次全量同步反复超时；配合 `--search`、`--latest` 与 `bun run titles` 一键完成日常同步。
 
 ---
@@ -79,19 +79,21 @@ WECHAT_STATE_CACHE_DIR=./private-data/cache
 WECHAT_TITLES_FILE=./private-data/titles-override.json
 WECHAT_COVER_OVERRIDES_FILE=./private-data/cover-overrides.json
 
-# 3. 你的公众号作者名；首次跑通可先设 WECHAT_SKIP_PROFILE_CARD=1 跳过文末名片
+# 3. 配置作者和原生名片账号
 WECHAT_AUTHOR=你的作者名
-WECHAT_SKIP_PROFILE_CARD=1
+WECHAT_SKIP_PROFILE_CARD=0
+WECHAT_PROFILE_NAME=你的公众号名称
+WECHAT_PROFILE_DATA_ID=你的公众号名片data-id
 ```
 
 > 准备一篇测试文章：在 `./my-articles/20261113_1200/` 下放一个 `01_测试文章.md`（开头写 `# 完整原标题`，正文带 1 张本地图片 `./fig1.png` 以便自动选作封面）。
-> 如果这是你第一次在该目录下全新初始化且希望把目录里已有文章纳入新草稿管理，先放好文章再首次运行或先用单篇命令测试（注意：若没有 `wechat-legacy-baseline.json`，首次扫描会将当时已存在文章标记为待核对基线防重；先在空目录建好 `baseline.json` 写入 `[]` 再放入测试文章即可视作新文章创建）。
+> 仅在全新账号与隔离测试路径已确认时，可把 `WECHAT_BASELINE_FILE` 配置的文件初始化为 `[]`，以便把测试文章作为新稿处理。基线缺失时，首次扫描会把现有文章列为待核对。已有账号须保留既有基线和映射。
 
 ### 第 4 步：只读预检与设置短标题
 
 ```bash
-# 1. 只读预检（不写状态、不启浏览器）
-node bin/launch-publisher.mjs --check
+# 1. 预检并核查候选（不写草稿状态、不启浏览器）
+node bin/launch-publisher.mjs --check --verify
 
 # 2. 按关键词检索或查看最新一篇
 node bin/launch-publisher.mjs --check --latest
@@ -108,8 +110,8 @@ node bin/launch-publisher.mjs --latest 1 --titles ./private-data/titles-override
 ```
 
 - 引擎会自动以独立脱管进程启动带调试端口的专用浏览器（使用隔离的 Profile，**不会关闭或影响你的日常浏览器**）。
-- 首次运行若未登录，请在弹出的专用浏览器中用微信扫码登录公众平台后台，登录后重新运行上面的命令即可；登录态（Cookies）会在专用 Profile 内持久保留直到平台过期。
-- 完成后前往公众号后台「草稿箱」，即可看到排版精美、带封面与高清图片的草稿。
+- 若真实导航确认需要登录，请在专用浏览器中用微信人工扫码，随后重新运行。会话有效期由平台控制。
+- 查看逐篇保存与独立重开结果，确认草稿 ID 和验收是否通过。
 
 ---
 
@@ -118,12 +120,13 @@ node bin/launch-publisher.mjs --latest 1 --titles ./private-data/titles-override
 所有正式入口统一通过 `bin/launch-publisher.mjs`（正式写入前自动运行 TypeScript 检查）：
 
 ```bash
-# 第一步：核查待同步推文的真实性（论文标题 / DOI / arXiv / 原文链接 / 图片）
-bun run verify
+# 拉取后核查发布候选，使用修正映射
+node bin/launch-publisher.mjs --check --verify
+
+# 单独核查原始源文
 bun run verify --latest 3
 
-# 只读演练与查找（可加 --verify 一并核查）
-node bin/launch-publisher.mjs --check --verify
+# 只读演练与定位
 node bin/launch-publisher.mjs --check --search "关键词"       # 按 ID/文件名/标题/正文搜索（含已跳过项）
 node bin/launch-publisher.mjs --check --latest 3              # 查看最新 3 篇状态
 
@@ -137,14 +140,9 @@ node bin/launch-publisher.mjs --repair --id <articleId>                    # 仅
 node bin/launch-publisher.mjs --refresh-content --id <articleId>           # 在原草稿上按源文重建完整正文与图片
 node bin/launch-publisher.mjs --titles "<path/to/titles-override.json>"    # 批量同步就绪文章
 
-# 轻量登录态探测（按需执行；仅尝试正常访问官方后台首页并检测当前登录态是否可用）
-# 平台负责会话期限，保活不保证延期天数/月数；检测到明确登录页时请人工扫码续期。不改写草稿。
-# 输出 keepalive-status=healthy|needs-qr|unknown，退出码 0/3/4；unknown 仅表示未确认，不应据此提示扫码。
-bun run keepalive
+# 专用 Profile 的官方后台首页探测，结论仅覆盖首页路径
+# 输出 keepalive-status=healthy|needs-qr|unknown，对应退出码 0/3/4
 node bin/launch-publisher.mjs --keepalive
-
-# 轻量单篇脚本（直接指定本地单个 Markdown 文件快速推送草稿）
-bun run article --markdown "path/to/post.md" --title "短标题" --author "作者" --submit
 
 # 查看完整 CLI 参数
 node bin/launch-publisher.mjs --help
@@ -180,11 +178,11 @@ node bin/launch-publisher.mjs --help
 | [`scripts/editor-features.ts`](scripts/editor-features.ts) | 完整原题 H1、2.35:1 封面裁剪选择、原生 `mp-common-profile` 名片与巡检 |
 | [`scripts/verify-article.ts`](scripts/verify-article.ts) | 推文真实性、论文标题、DOI/arXiv/原文链接与图片核查（`bun run verify`） |
 | [`scripts/set-titles.ts`](scripts/set-titles.ts) | 15 字短标题校验与安全合并工具（`bun run titles`） |
-| [`scripts/wechat-article.ts`](scripts/wechat-article.ts) | 单篇独立发布命令行工具（`bun run article`） |
-| [`scripts/private-json.mjs`](scripts/private-json.mjs) | 私有状态 JSON 安全编辑（解析→校验→原子替换；内容修正登记） |
-| [`scripts/verify-doi-official.mjs`](scripts/verify-doi-official.mjs) | DOI 官网二次核验（Crossref 元数据 + doi.org Handle + 标题相似度） |
-| [`scripts/keepalive-report.mjs`](scripts/keepalive-report.mjs) | 登录态时间线报告（读取私有遥测，定位掉线与误报） |
-| [`scripts/session-expiry.mjs`](scripts/session-expiry.mjs) | 会话 Cookie 剩余时间诊断（只读、不输出 Cookie 值；96h 窗口，根路径访问会刷新） |
+| [`scripts/sync-from-github.mjs`](scripts/sync-from-github.mjs) | GitHub 私有推文仓库的增量镜像。本机路径见[配置](references/configuration.md) |
+| [`scripts/private-json.mjs`](scripts/private-json.mjs) | 校验并原子保存私有内容修正 |
+| [`scripts/verify-doi-official.mjs`](scripts/verify-doi-official.mjs) | 检查 Crossref 元数据、doi.org 响应及标题相似度 |
+| [`scripts/keepalive-report.mjs`](scripts/keepalive-report.mjs) | 读取私有首页探测时间线 |
+| [`scripts/session-expiry.mjs`](scripts/session-expiry.mjs) | 只读诊断本地 Cookie 到期时间，不输出 Cookie 值 |
 | [`.env.example`](.env.example) | 环境变量配置模板（复制为 `.env` 即可快速定制你的账号与目录） |
 | [`references/`](references/operations.md) | 详细操作手册、故障排查、配置说明、独立测试矩阵与验证记录；事故根因见 [`lessons-learned.md`](references/lessons-learned.md) |
 | [`NOTICE`](NOTICE) / [`LICENSE`](LICENSE) | MIT 开源协议及上游归属声明 |
@@ -193,9 +191,9 @@ node bin/launch-publisher.mjs --help
 
 ## 安全边界与注意事项
 
-- **会话时效**：公众号网页端登录 Cookies 存在有效期，平台风控或长期不用后会过期，**不存在“永久免登”**；失效时会提示人工在专用浏览器重新扫码。
-- **不代点群发**：代码只触发 `#js_submit` 保存草稿按钮，绝不触碰发表或群发。
-- **隐私隔离**：`.gitignore` 已默认忽略 `.env`、`data/`、`cache/`、`chrome-profile/`、`wechat-draft-history.json`、`tests/reports/`、`tests/private/` 等全部私有路径；提交前仍建议审计暂存区。
+- 会话期限由平台控制。报告 Cookie 到期时间时记录观测时点；需要扫码时仅在专用 Profile 人工完成。
+- 草稿箱操作止于保存，禁止发表、群发或通知关注者。
+- 私有资料放在仓库外或已确认被忽略的目录。提交前检查暂存区，避免包含私有正文、状态、截图或凭据。
 
 ---
 

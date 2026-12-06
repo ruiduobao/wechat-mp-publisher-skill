@@ -104,6 +104,19 @@ test('verifySingleDoi 拦截 404 假 DOI 和张冠李戴 DOI，放行真实 Cros
   expect(fake.status).toBe('not-found');
 });
 
+test('DOI 直连 403/405 在无 Crossref 或 Handle 证据时归 WARN', async () => {
+  for (const status of [403, 405]) {
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://api.crossref.org/')) return Response.json({});
+      if (url.startsWith('https://doi.org/api/handles/')) return new Response(null, { status: 503 });
+      return new Response(null, { status });
+    }) as typeof fetch;
+    const check = await verifySingleDoi('10.1000/example', undefined, { fetchFn });
+    expect(check).toMatchObject({ valid: false, status: 'network-error', httpStatus: status });
+  }
+});
+
 test('verifySingleArxiv 拦截不存在编号与标题不匹配，放行一致论文', async () => {
   const mockFetch = (async (input: RequestInfo | URL) => {
     const url = String(input);

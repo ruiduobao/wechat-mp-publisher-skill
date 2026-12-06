@@ -19,6 +19,7 @@ import {
   probeKeepaliveByNavigation,
   runKeepaliveSession,
   sanitizeKeepaliveError,
+  sanitizePublisherLog,
 } from './batch-fast-wechat.ts';
 
 async function solidPngBuffer(rgbaHex: number): Promise<Buffer> {
@@ -234,6 +235,108 @@ test('CLI --search / --latest / 不存在ID / --title-override 门禁均按预�
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('在线核查 WARN 门禁、人工核实放行和同轮论文冲突使用隔离文件', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wechat-cli-verify-'));
+  try {
+    const local = path.join(root, 'local');
+    const muse = path.join(root, 'muse');
+    const batch = path.join(muse, '20261206_0700');
+    fs.mkdirSync(batch, { recursive: true });
+    const first = 'muse:20261206_0700:01';
+    const second = 'muse:20261206_0700:02';
+    const firstFile = path.join(batch, '01_甲_本地版.md');
+    const secondFile = path.join(batch, '02_乙_本地版.md');
+    const body = '这是一段完整的稿件正文，需要逐一核对实际引用。'.repeat(20);
+    const longTitle = '这是一条明显超过十五个字而需要另拟短标题的测试文章完整标题';
+    const warningArticle = `# ${longTitle}\n\nhttps://example.test/source?token=source-secret&signature=signed-value\n\n${body}`;
+    const baseline = path.join(root, 'baseline.json');
+    const history = path.join(root, 'history.json');
+    const preload = path.join(root, 'mock-fetch.ts');
+    const batchScript = fileURLToPath(new URL('./batch-fast-wechat.ts', import.meta.url));
+    fs.writeFileSync(baseline, '[]');
+    fs.writeFileSync(preload, `globalThis.fetch = async () => new Response(null, { status: 403 });`);
+    fs.writeFileSync(firstFile, warningArticle);
+    const env = {
+      ...process.env,
+      WECHAT_LOCAL_ROOT: local,
+      WECHAT_MUSE_ROOT: muse,
+      WECHAT_HISTORY_FILE: history,
+      WECHAT_BASELINE_FILE: baseline,
+      WECHAT_LOCK_FILE: path.join(root, 'publisher.lock'),
+      WECHAT_STATE_CACHE_DIR: path.join(root, 'cache'),
+      WECHAT_CONTENT_CORRECTIONS_FILE: path.join(root, 'corrections.json'),
+    };
+    const run = (...args: string[]) => spawnSync(process.execPath, ['run', '--preload', preload, batchScript, ...args], { encoding: 'utf8', env, timeout: 5000 });
+
+    for (const args of [
+      ['--skip-verify'], ['--skip-verify', '--search', '标题'], ['--skip-verify', '--latest', '1'],
+      ['--skip-verify', '--limit', '1'], ['--skip-verify', '--id', ' '],
+      ['--skip-verify', '--id', first, '--id', second],
+    ]) {
+      const invalid = run(...args);
+      expect(invalid.status).toBe(2);
+      expect(invalid.stderr).toContain('--skip-verify 必须与单个明确的 --id');
+    }
+    expect(run('--id', first, '--strict-verify', '--skip-verify').status).toBe(2);
+    expect(fs.existsSync(history)).toBe(false);
+
+    const check = run('--dry-run', '--verify');
+    expect(check.status).toBe(0);
+    expect(check.stdout).toContain('https://example.test/source');
+    expect(check.stdout + check.stderr).not.toMatch(/source-secret|signed-value/);
+    expect(run('--dry-run', '--verify', '--strict-verify').status).toBe(1);
+
+    // 缺外题是第二道离线拦截，即使 WARN 门禁回归也不会启动浏览器。
+    for (const args of [[], ['--id', first]]) {
+      const blocked = run(...args);
+      expect(blocked.status).toBe(1);
+      expect(blocked.stderr).toContain('核查 WARN，暂扣正文写入');
+      expect(blocked.stderr).toContain('未启动浏览器');
+      expect(blocked.stderr).not.toMatch(/source-secret|signed-value/);
+    }
+    const override = run('--id', first, '--skip-verify');
+    expect(override.status).toBe(1);
+    expect(override.stderr).toContain('使用人工核实放行，仅执行本地正文和图片校验');
+    expect(override.stderr).toContain('缺少 ≤15 字外题');
+
+    fs.writeFileSync(firstFile, `${warningArticle}\n[TODO]`);
+    const localFail = run('--id', first, '--skip-verify');
+    expect(localFail.status).toBe(1);
+    expect(localFail.stderr).toContain('核查 FAIL，暂扣正文写入');
+    expect(localFail.stderr).toContain('未完成的占位符或 TODO');
+
+    fs.writeFileSync(firstFile, `# 原稿\n- DOI: 10.1000/same-paper\n\n${body}`);
+    fs.writeFileSync(secondFile, `# 改写稿\n- DOI: 10.1000/same-paper\n\n不同的改写正文。${body}`);
+    const sameBatch = run('--dry-run', '--batch', '20261206_0700');
+    expect(sameBatch.status).toBe(0);
+    expect(sameBatch.stdout).toContain('已暂扣 2 篇身份重复稿');
+    expect(sameBatch.stdout).toContain('本次就绪待处理篇数: 0 篇');
+
+    fs.writeFileSync(history, JSON.stringify({
+      [first]: { appmsgid: '100000001', fullPath: firstFile, pendingContentUpdate: true },
+      'muse:20261205_0700:01': { appmsgid: '100000002', fullPath: secondFile },
+    }));
+    const existing = run('--dry-run', '--batch', '20261206_0700');
+    expect(existing.status).toBe(0);
+    expect(existing.stdout).toContain(`[${first}] action=CONTENT-UPDATE appmsgid=100000001`);
+    expect(existing.stderr).toContain(`[${second}] 与有草稿或候选保存 ID 的`);
+    expect(existing.stderr).not.toContain(`同论文重复风险 [${first}]`);
+    const explicit = run('--dry-run', '--id', second);
+    expect(explicit.status).toBe(0);
+    expect(explicit.stdout).toContain(`[${second}] action=CREATE`);
+    expect(explicit.stderr).toContain('已显式指定 --id，继续其它检查');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test('发布日志隐藏 URL 查询串、片段、登录信息和裸 token', () => {
+  expect(sanitizePublisherLog('原文 https://example.test/paper?token=source-secret&key=private#hidden 失败')).toBe('原文 https://example.test/paper 失败');
+  const userInfo = ['demo-user', 'demo-credential'].join(':');
+  expect(sanitizePublisherLog(`CDP error: https://${userInfo}@mp.weixin.qq.com/cgi-bin/home?token=1234567`)).toBe('CDP error: https://mp.weixin.qq.com/cgi-bin/home');
+  expect(sanitizePublisherLog('token%3Dopaque auth=secret')).toBe('token%3D*** auth=***');
 });
 
 test('keepalive 三态判定: healthy 需 2xx+token+后台菜单，明确登录页才 needs-qr，其余 unknown', () => {
@@ -606,7 +709,7 @@ test('keepalive 导航探测按真实页面状态判定，二维码连接页也�
         if (method === 'Target.closeTarget') return {};
         if (method === 'Runtime.evaluate') {
           evalCalls += 1;
-          if (evalCalls < 2) return { result: { value: { ready: 'loading', path: '/' } } };
+          if (evalCalls < 2) return { result: { value: { ready: 'loading' } } };
           return { result: { value } };
         }
         return {};
@@ -615,7 +718,7 @@ test('keepalive 导航探测按真实页面状态判定，二维码连接页也�
   };
 
   const healthy = await probeKeepaliveByNavigation(
-    makeCdp({ ready: 'complete', path: '/cgi-bin/home', hasToken: true, hasHomeMenu: true, hasLoginFrame: false, hasAuthRejected: false })
+    makeCdp({ ready: 'complete', finalUrl: 'https://mp.weixin.qq.com/cgi-bin/home', httpStatus: 200, hasToken: true, hasHomeMenu: true, hasLoginFrame: false, hasAuthRejected: false })
   );
   expect(healthy.httpStatus).toBe(200);
   expect(healthy.finalUrl).toBe('https://mp.weixin.qq.com/cgi-bin/home');
@@ -624,7 +727,7 @@ test('keepalive 导航探测按真实页面状态判定，二维码连接页也�
   expect(classifyKeepaliveObservation(healthy).status).toBe('healthy');
 
   const login = await probeKeepaliveByNavigation(
-    makeCdp({ ready: 'complete', path: '/cgi-bin/loginpage', hasToken: false, hasHomeMenu: false, hasLoginFrame: true, hasAuthRejected: false })
+    makeCdp({ ready: 'complete', finalUrl: 'https://mp.weixin.qq.com/cgi-bin/loginpage', hasToken: false, hasHomeMenu: false, hasLoginFrame: true, hasAuthRejected: false })
   );
   expect(classifyKeepaliveObservation(login).status).toBe('needs-qr');
 
