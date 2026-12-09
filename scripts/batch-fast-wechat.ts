@@ -15,6 +15,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -615,15 +616,15 @@ function parseDebugPort(value: string | undefined): number | null {
   return port > 0 && port <= 65_535 ? port : null;
 }
 
-function findWindowsBrowserProcesses(profileDir: string) {
-  if (process.platform !== 'win32') return [];
+function queryWindowsBrowserProcesses(profileDir: string) {
   try {
     const script = [
       '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
-      `$rows = Get-CimInstance Win32_Process -Filter "${windowsBrowserFilter}" | Select-Object ProcessId, CommandLine, @{Name='Started'; Expression={$_.CreationDate.ToUniversalTime().Ticks.ToString()}}`,
+      `$rows = Get-CimInstance Win32_Process -Filter "${windowsBrowserFilter}" | Select-Object ProcessId, CommandLine, @{Name='Started'; Expression={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks.ToString() } else { '' } }}`,
       'ConvertTo-Json -InputObject @($rows) -Compress',
     ].join('\n');
-    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { timeout: 10_000, encoding: 'utf-8' });
+    // 进程多、冷启动高负载时 CIM 查询可能超过 10 秒；超时会被误判为“浏览器未运行”并触发重复拉起。
+    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { timeout: 30_000, encoding: 'utf-8' });
     if (output.status !== 0 || !output.stdout.trim()) return [];
     const processes = JSON.parse(output.stdout) as Array<{ ProcessId: number; CommandLine?: string; Started?: string }>;
     return processes.flatMap(proc => {
@@ -635,6 +636,17 @@ function findWindowsBrowserProcesses(profileDir: string) {
   } catch {
     return [];
   }
+}
+
+/** CIM 查询会间歇性返回不完整列表（漏掉带调试端口的主进程）；多查几次合并，避免误判成“浏览器未运行”。 */
+function findWindowsBrowserProcesses(profileDir: string) {
+  if (process.platform !== 'win32') return [];
+  const merged = new Map<number, ReturnType<typeof queryWindowsBrowserProcesses>[number]>();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    for (const proc of queryWindowsBrowserProcesses(profileDir)) merged.set(proc.pid, proc);
+    if ([...merged.values()].some(proc => proc.debugPort !== null)) break;
+  }
+  return [...merged.values()];
 }
 
 /**
@@ -677,6 +689,25 @@ export function terminateDedicatedBrowser(profileDir: string): number {
   } catch {
     return 0;
   }
+}
+
+/** 专用浏览器端口标记：WMI 在部分沙箱/会话下看不到桌面进程，需用上次成功连接的端口兜底。 */
+const CDP_PORT_MARKER = path.join(os.homedir(), '.agents', 'skills', 'wechat-md-pipeline', 'data', 'cdp-port.json');
+function readCdpPortMarker(): number | null {
+  try {
+    const data = JSON.parse(fs.readFileSync(CDP_PORT_MARKER, 'utf-8'));
+    const port = Number(data.port);
+    const fresh = Date.now() - Date.parse(String(data.updatedAt || '')) < 7 * 24 * 3600 * 1000;
+    return Number.isInteger(port) && port > 0 && port <= 65_535 && fresh ? port : null;
+  } catch {
+    return null;
+  }
+}
+function writeCdpPortMarker(port: number): void {
+  try {
+    fs.mkdirSync(path.dirname(CDP_PORT_MARKER), { recursive: true });
+    fs.writeFileSync(CDP_PORT_MARKER, JSON.stringify({ port, updatedAt: new Date().toISOString() }));
+  } catch {}
 }
 
 /** 读取 CDP 版本信息；端口未就绪或代理干扰时返回 null，不抛出。 */
@@ -733,8 +764,15 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
   const ports = new Set(findWindowsBrowserProcesses(profileDir).map(proc => proc.debugPort).filter(port => port !== null));
   const fixedPort = ports.size === 1 ? [...ports][0]! : null;
   const profileEndpoint = fixedPort ? null : await fetchProfileCdpVersion(profileDir);
-  const port = fixedPort ?? profileEndpoint?.port;
+  let port = fixedPort ?? profileEndpoint?.port;
   if (!port && ports.size > 1) throw new Error('[wechat-batch] 专用 Profile 有多个调试端口，无法确认应连接的浏览器');
+  if (!port) {
+    const marked = readCdpPortMarker();
+    if (marked && (await fetchCdpVersion(marked))) {
+      port = marked;
+      console.log(`[wechat-batch] 进程扫描不可见，改用上次成功连接的调试端口: ${marked}`);
+    }
+  }
 
   if (port) {
     // 先用轮询确认端口真的可服务，避免冷启动竞态把“还没起来”误判成“连不上”。
@@ -747,6 +785,7 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
       }
     }
     if (cdp) {
+      writeCdpPortMarker(port);
       console.log(`[wechat-batch] 成功连接已有浏览器调试端口: ${port}`);
     } else {
       console.warn(`[wechat-batch] 调试端口 ${port} 无响应，专用浏览器可能已卡死`);
@@ -761,6 +800,14 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
   }
 
   if (!cdp) {
+    // 专用 Profile 可能只剩无调试端口的残留子进程（主进程已退出），它们锁住 Profile 会让新实例起不来。
+    // 只清理 user-data-dir 精确匹配的专用进程，不触碰其它 Edge/Chrome。
+    if (findWindowsBrowserProcesses(profileDir).length > 0) {
+      const killed = terminateDedicatedBrowser(profileDir);
+      if (killed === 0) throw new Error('[wechat-batch] 专用 Profile 存在无法确认的残留进程，已停止自动拉起');
+      console.warn(`[wechat-batch] 已清理 ${killed} 个无调试端口的残留专用进程，准备重新拉起`);
+      await sleep(1_500);
+    }
     const chromePath = findChromeExecutable();
     if (!chromePath) {
       throw new Error('[wechat-batch] 未找到可用的 Edge/Chrome 可执行文件，请设置 WECHAT_BROWSER_CHROME_PATH (需要 attention)');
@@ -785,11 +832,12 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
     child.unref();
 
     // 冷启动时端口可能明显晚于进程出现；轮询 45 秒，避免一次过早判断就失败。
-    const version = await waitForCdpVersion(profileDir, freePort || null, 45_000);
+    const version = await waitForCdpVersion(profileDir, freePort || null, 90_000);
     if (!version?.webSocketDebuggerUrl) {
-      throw new Error('[wechat-batch] 专用浏览器已启动但调试端口在 45 秒内未就绪');
+      throw new Error('[wechat-batch] 专用浏览器已启动但调试端口在 90 秒内未就绪');
     }
     cdp = await CdpConnection.connect(version.webSocketDebuggerUrl, 12_000);
+    if (freePort) writeCdpPortMarker(freePort);
     console.log('[wechat-batch] ✅ 已独立拉起并连接专用浏览器调试端口');
   }
 
