@@ -21,12 +21,11 @@ describe('publish-audit：发布前正文审计', () => {
     expect(r.blocking.length).toBeGreaterThan(0);
   });
 
-  test('来源与推广同行 → 警告（规范化不会命中）', () => {
+  test('来源与推广同行 → 无警告（引擎已自动拆行规范化）', () => {
     const r = auditArticleMarkdown(
       '本文素材来源：NASA，由 Muse 翻译整理，锐多宝审核。更多数据、教程与工具，使用www.ruiduobao.com（“锐多宝”，100个遥感地信工具箱免费使用）。'
     );
-    expect(r.blocking).toEqual([]);
-    expect(r.warnings.join(';')).toContain('同一行');
+    expect(r).toEqual({ blocking: [], warnings: [] });
   });
 
   test('旧文案 + 裸 URL 但分行写 → 无警告（规范化会自动修复）', () => {

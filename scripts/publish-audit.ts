@@ -48,7 +48,7 @@ export function auditArticleMarkdown(markdown: string): PublishAuditResult {
     if (!withinFooterWindow) {
       warnings.push('「本文素材来源」不在文末 12 行内，统一页脚规范化不会生效');
     } else if (SAME_LINE_PROMO_RE.test(lines[sourceIdx] || '')) {
-      warnings.push('页脚「素材来源」与推广语写在同一行，统一页脚规范化不会命中（需拆行）');
+      // 2026-12-10 起引擎会自动拆行并规范化，同行写法不再算“修不了”，不再告警。
     } else {
       const promoIdx = lines.findIndex((l, i) => i > sourceIdx && i <= sourceIdx + 4 && PROMO_LINE_RE.test(l.trim()));
       if (promoIdx < 0) warnings.push('「本文素材来源」后 4 行内没有推广行，统一页脚不会补图');
