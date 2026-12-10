@@ -295,6 +295,17 @@ describe('article-content 核心模块离线回归测试套件', () => {
       expect(result.markdown).not.toContain('![');
     });
 
+    it('来源句与推广句挤在同一行时自动拆行并规范化（不再依赖人工 corrections）', () => {
+      const rawMd = '正文段落。\n\n## 论文信息\n\n- DOI：10.1038/s41597-026-08954-x\n\n本文素材来源：Earth System Science Data，由 Muse 翻译整理，锐多宝审核。更多数据、教程与工具，使用www.ruiduobao.com（“锐多宝”，100个遥感地信工具箱免费使用）。\n';
+      const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: null });
+      expect(result.applied).toBe(true);
+      expect(result.journal).toBe('Earth System Science Data');
+      expect(result.imageInjected).toBe(false);
+      expect(result.markdown.includes('本文素材来源：Earth System Science Data，由 Muse 翻译整理，锐多宝审核。\n')).toBe(true);
+      expect(result.markdown.includes('更多数据、教程与工具，使用[www.ruiduobao.com](http://www.ruiduobao.com)（网站谐音为“锐多宝”，50个遥感地信工具箱打开即用）。')).toBe(true);
+      expect(result.markdown).not.toContain('100个遥感地信工具箱');
+    });
+
     it('无页脚文章原样返回，不做任何注入', () => {
       const rawMd = '# 标题\n\n正文。\n';
       const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: null });

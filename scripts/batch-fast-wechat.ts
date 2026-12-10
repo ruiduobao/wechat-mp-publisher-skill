@@ -794,8 +794,11 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
       }
       const killed = terminateDedicatedBrowser(profileDir);
       if (!killed) throw new Error('[wechat-batch] 无法确认或终止专用 Profile 进程，已停止自动重启');
-      console.warn(`[wechat-batch] 已终止专用 Profile 卡死进程 ${killed} 个，准备重新拉起`);
-      await sleep(1_500);
+      console.warn(`[wechat-batch] 已终止专用 Profile 卡死进程 ${killed} 个，等待退出后重新拉起`);
+      for (let waited = 0; waited < 10_000; waited += 500) {
+        if (findWindowsBrowserProcesses(profileDir).length === 0) break;
+        await sleep(500);
+      }
     }
   }
 
@@ -805,8 +808,11 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
     if (findWindowsBrowserProcesses(profileDir).length > 0) {
       const killed = terminateDedicatedBrowser(profileDir);
       if (killed === 0) throw new Error('[wechat-batch] 专用 Profile 存在无法确认的残留进程，已停止自动拉起');
-      console.warn(`[wechat-batch] 已清理 ${killed} 个无调试端口的残留专用进程，准备重新拉起`);
-      await sleep(1_500);
+      console.warn(`[wechat-batch] 已清理 ${killed} 个无调试端口的残留专用进程，等待退出后重新拉起`);
+      for (let waited = 0; waited < 10_000; waited += 500) {
+        if (findWindowsBrowserProcesses(profileDir).length === 0) break;
+        await sleep(500);
+      }
     }
     const chromePath = findChromeExecutable();
     if (!chromePath) {
@@ -1546,6 +1552,21 @@ export async function processSingleArticle(
   - 外部标题严格保持:   ${titleStrict}
   - 正文图片集合无损:   ${imagesNotLost} (重开图片数: ${reloadedFeatures.imageUrls.length}, 全部已加载: ${reloadedFeatures.allImagesLoaded})
   -> 综合复验判定: ${isAllVerified ? 'PASSED (全部达标)' : 'FAILED (部分未达标)'}`);
+
+      if (!isAllVerified && !options.dryRun) {
+        try {
+          fs.mkdirSync(statePaths.stateCacheDir, { recursive: true });
+          fs.writeFileSync(path.join(statePaths.stateCacheDir, 'last-verification-failure.json'), JSON.stringify({
+            at: new Date().toISOString(),
+            id: item.id,
+            appmsgid: savedAppmsgid,
+            outerTitle: finalOuterTitle,
+            checks: { h1Strict, cardStrict, coverStrict, authorStrict, titleStrict, imagesNotLost, contentPreserved, noEmptyParagraphs, noUnexpectedIndent },
+            layout: { emptyParagraphCount: reopenLayout.emptyParagraphCount, indentedParagraphCount: reopenLayout.indentedParagraphCount },
+            images: { count: reloadedFeatures.imageUrls.length, allLoaded: reloadedFeatures.allImagesLoaded, verify: imgVerify },
+          }, null, 2));
+        } catch {}
+      }
 
       // 12. 复验通过后晋升持久化状态
       if (!options.dryRun) {

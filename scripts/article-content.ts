@@ -110,6 +110,16 @@ export function normalizeArticleFooterMarkdown(
   const text = rawMd.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const lines = text.split('\n');
 
+  // 生产端可能把「来源句 + 推广句」挤在同一行；先按语义边界拆成两行，后续规范化才能命中。
+  // 这是自动修复（内存处理，源文件只读），不再依赖每批人工登记 corrections。
+  for (let i = Math.max(0, lines.length - 12); i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!/^本文素材来源：/.test(line.trim())) continue;
+    if (!/锐多宝审核。\s*更多数据、教程与工具/.test(line)) continue;
+    const split = line.split(/(?<=锐多宝审核。)\s*(?=更多数据、教程与工具)/);
+    if (split.length === 2) lines.splice(i, 1, split[0]!.trim(), split[1]!.trim());
+  }
+
   let sourceLineIdx = -1;
   for (let i = lines.length - 1; i >= 0 && lines.length - i <= 12; i--) {
     if (/^本文素材来源：/.test(lines[i].trim())) {

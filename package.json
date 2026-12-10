@@ -18,7 +18,8 @@
     "verify": "bun run scripts/verify-article.ts",
     "article": "bun run scripts/wechat-article.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun run scripts/editor-features.test.ts && bun test --path-ignore-patterns '**/editor-features.test.ts' --path-ignore-patterns '**/draft-state.test.ts' && bun run tests/draft-state.test.ts"
+    "test": "bun run scripts/editor-features.test.ts && bun test --path-ignore-patterns '**/editor-features.test.ts' --path-ignore-patterns '**/draft-state.test.ts' --path-ignore-patterns '**/push-via-github-api.test.mjs' && bun run tests/draft-state.test.ts",
+    "test:push": "bun test scripts/push-via-github-api.test.mjs"
   },
   "keywords": [
     "wechat",

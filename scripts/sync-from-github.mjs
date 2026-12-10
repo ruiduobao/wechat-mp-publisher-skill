@@ -236,9 +236,17 @@ export async function syncFromGithub({ env = process.env, request = fetch, wait 
     }
 
     const issues = auditUnsyncedArticles(blobs, wanted, subdir);
-    if (issues.length > 0) {
-      console.warn(`[sync-from-github] 发现 ${issues.length} 个同步过滤或发布器扫不到的稿件：`);
-      for (const issue of issues) console.warn(`   - ${issue}`);
+    // 已知例外（私有 env，逗号分隔的子串匹配）折叠为一行，避免每轮重复告警消耗注意力。
+    const knownPatterns = String(env.GITHUB_SYNC_KNOWN_ISSUES || '')
+      .split(',').map(item => item.trim()).filter(Boolean);
+    const known = knownPatterns.length ? issues.filter(issue => knownPatterns.some(pattern => issue.includes(pattern))) : [];
+    const freshIssues = issues.filter(issue => !known.includes(issue));
+    if (freshIssues.length > 0) {
+      console.warn(`[sync-from-github] 发现 ${freshIssues.length} 个同步过滤或发布器扫不到的稿件：`);
+      for (const issue of freshIssues) console.warn(`   - ${issue}`);
+    }
+    if (known.length > 0) {
+      console.log(`[sync-from-github] 另有 ${known.length} 条已知例外（GITHUB_SYNC_KNOWN_ISSUES 已折叠）：${known.join('；')}`);
     }
     const extraCount = wanted.filter(entry => markdownPattern.test(entry.path) &&
       extras.some(extra => entry.path.startsWith(extra + '/'))).length;
