@@ -23,7 +23,8 @@ const INTERNAL_MARKERS: Array<{ re: RegExp; label: string }> = [
 ];
 
 const SOURCE_LINE_RE = /^本文素材来源：/u;
-const SAME_LINE_PROMO_RE = /^本文素材来源：.*审核。.*更多数据、教程与工具/u;
+// 来源行里已经带推广语（含 www.ruiduobao.com 的各种历史变体）：引擎会自动拆行规范化，不算问题。
+const SAME_LINE_PROMO_RE = /^本文素材来源：.*审核。.*(?:更多数据、教程与工具|ruiduobao\.com)/iu;
 const PROMO_LINE_RE = /^更多数据、教程与工具/u;
 
 export function auditArticleMarkdown(markdown: string): PublishAuditResult {

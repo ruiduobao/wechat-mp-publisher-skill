@@ -306,6 +306,15 @@ describe('article-content 核心模块离线回归测试套件', () => {
       expect(result.markdown).not.toContain('100个遥感地信工具箱');
     });
 
+    it('推广语写成「www.ruiduobao.com，100个…浏览器可用」变体时也能识别并统一', () => {
+      const rawMd = '正文。\n\n本文素材来源：Planet 官方发布（BusinessWire），由 Muse 翻译整理，锐多宝审核。www.ruiduobao.com，100个遥感地信工具浏览器可用。\n';
+      const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: null });
+      expect(result.applied).toBe(true);
+      expect(result.journal).toBe('Planet 官方发布（BusinessWire）');
+      expect(result.markdown.includes('更多数据、教程与工具，使用[www.ruiduobao.com](http://www.ruiduobao.com)（网站谐音为“锐多宝”，50个遥感地信工具箱打开即用）。')).toBe(true);
+      expect(result.markdown).not.toContain('浏览器可用');
+    });
+
     it('无页脚文章原样返回，不做任何注入', () => {
       const rawMd = '# 标题\n\n正文。\n';
       const result = normalizeArticleFooterMarkdown(rawMd, { footerImagePath: null });

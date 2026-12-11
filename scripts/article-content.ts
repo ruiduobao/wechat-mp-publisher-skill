@@ -115,8 +115,8 @@ export function normalizeArticleFooterMarkdown(
   for (let i = Math.max(0, lines.length - 12); i < lines.length; i++) {
     const line = lines[i]!;
     if (!/^本文素材来源：/.test(line.trim())) continue;
-    if (!/锐多宝审核。\s*更多数据、教程与工具/.test(line)) continue;
-    const split = line.split(/(?<=锐多宝审核。)\s*(?=更多数据、教程与工具)/);
+    if (!/锐多宝审核。/.test(line) || !/ruiduobao\.com/i.test(line)) continue;
+    const split = line.split(/(?<=锐多宝审核。)\s*/);
     if (split.length === 2) lines.splice(i, 1, split[0]!.trim(), split[1]!.trim());
   }
 
@@ -137,7 +137,7 @@ export function normalizeArticleFooterMarkdown(
 
   let promoLineIdx = -1;
   for (let i = sourceLineIdx + 1; i <= Math.min(sourceLineIdx + 4, lines.length - 1); i++) {
-    if (/更多数据、教程与工具.*ruiduobao\.com/i.test(lines[i])) {
+    if (/ruiduobao\.com/i.test(lines[i])) {
       promoLineIdx = i;
       break;
     }
