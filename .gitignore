@@ -17,13 +17,20 @@ credentials*.json
 /private-data/
 /workspace/
 .sync-manifest.json
+.sync-pending.json
+.sync-lock
+.sync-stage-*/
 content-corrections.json
 draft-quarantine.json
 keepalive-history.jsonl
 disk-history.jsonl
+cdp-port.json
+last-verification-failure.json
+last-content-mismatch.json
 data/
 cache/
 native-card-template.html
+toolbox-footer.png
 cover-overrides.json
 titles-override.json
 wechat-legacy-baseline.json
@@ -56,6 +63,7 @@ tests/repair-single-100021570.ts
 # Build & Runtime
 *.log
 *.tmp
+*.tmp.*
 .temp_*
 dist/
 out/

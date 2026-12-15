@@ -19,6 +19,9 @@ const stagePrefix = '.sync-stage-';
 const shaPattern = /^[a-f0-9]{40}$/;
 const markdownPattern = /\.(md|markdown)$/i;
 const localEditionPattern = /_本地版\.(md|markdown)$/;
+const videoPattern = /\.(mp4|mov|m4v)$/i;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_MB = 200;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function loadEnv() {
@@ -44,11 +47,11 @@ function normalizeSubdir(value) {
 
 function isWanted(file, subdir, extras) {
   if (extras.some(extra => file.startsWith(extra + '/'))) {
-    if (markdownPattern.test(file) || file.includes('/images/')) return true;
+    if (markdownPattern.test(file) || file.includes('/images/') || videoPattern.test(file)) return true;
   }
   if (!file.startsWith(subdir + '/')) return false;
   const rest = file.slice(subdir.length + 1);
-  return localEditionPattern.test(rest) || rest.includes('/images/');
+  return localEditionPattern.test(rest) || rest.includes('/images/') || videoPattern.test(rest);
 }
 
 function auditUnsyncedArticles(blobs, wanted, subdir) {
@@ -225,14 +228,32 @@ export async function syncFromGithub({ env = process.env, request = fetch, wait 
       throw new Error('远端文件树无效，已停止同步');
     }
     const blobs = tree.tree.filter(entry => entry.type === 'blob');
-    const wanted = blobs.filter(entry => isWanted(entry.path, subdir, extras));
+    const wantedCandidates = blobs.filter(entry => isWanted(entry.path, subdir, extras));
+    const wanted = [];
     const wantedPaths = new Set();
-    for (const entry of wanted) {
-      checkPath(entry.path, wantedPaths);
+    const oversizedVideos = [];
+    for (const entry of wantedCandidates) {
       if (typeof entry.sha !== 'string' || !shaPattern.test(entry.sha) ||
           !Number.isSafeInteger(entry.size) || entry.size < 0) {
         throw new Error(`远端 blob 元数据无效 ${JSON.stringify(entry.path)}`);
       }
+      if (videoPattern.test(entry.path) && entry.size > MAX_VIDEO_BYTES) {
+        oversizedVideos.push(entry);
+        continue;
+      }
+      checkPath(entry.path, wantedPaths);
+      wanted.push(entry);
+    }
+
+    if (oversizedVideos.length > 0) {
+      console.warn(`[sync-from-github] 跳过 ${oversizedVideos.length} 个超过 ${MAX_VIDEO_MB}MB 的视频文件：`);
+      for (const entry of oversizedVideos) {
+        console.warn(`   - ${entry.path}（${(entry.size / 1048576).toFixed(1)}MB）`);
+      }
+    }
+    const videoCount = wanted.filter(entry => videoPattern.test(entry.path)).length;
+    if (videoCount > 0) {
+      console.log(`[sync-from-github] 视频文件 ${videoCount} 个（mp4/mov/m4v，单个 ≤${MAX_VIDEO_MB}MB）已纳入同步`);
     }
 
     const issues = auditUnsyncedArticles(blobs, wanted, subdir);

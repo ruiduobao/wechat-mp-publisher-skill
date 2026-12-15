@@ -205,8 +205,20 @@ export function extractVideoMarkers(markdown: string, sourceDir: string): {
 } {
   const lines = markdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const videos: ContentVideoItem[] = [];
+  let fence: { char: string; length: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
-    const match = lines[i]!.match(VIDEO_LINE_RE);
+    const line = lines[i]!;
+    const fenceCandidate = line.trimStart().match(/^(`{3,}|~{3,})/);
+    if (fence) {
+      const closeRe = new RegExp(`^${fence.char}{${fence.length},}\\s*$`);
+      if (closeRe.test(line.trim())) fence = null;
+      continue;
+    }
+    if (fenceCandidate) {
+      fence = { char: fenceCandidate[1]![0]!, length: fenceCandidate[1]!.length };
+      continue;
+    }
+    const match = line.match(VIDEO_LINE_RE);
     if (!match) continue;
     const relative = match[1]!.trim();
     const title = match[2]?.trim();

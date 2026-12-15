@@ -44,3 +44,12 @@
 保存后先保全 `appmsgid` 为 `saved-unverified`。随后关闭本任务编辑标签，另开独立任务标签读取同一 ID，等正文与媒体加载后检查 H1、外题、作者、正文、布局、封面、启用的原生名片及图片身份与顺序。完整写入还须核对零异常缩进。验收范围见[操作手册](operations.md#验收状态与报告)。
 
 保存回包为辅助证据，toast 或 URL 里本来存在 ID 不能算成功。重开检查失败就保留未验收状态。元数据修补不更新 appliedFingerprint；只有完整正文及图片真正应用且通过复验才晋升。
+
+
+## 本地视频
+
+正文独立成行的 `[[VIDEO: <相对路径> | <可选标题>]]` 在渲染前转为 `WECHATVIDPH_n` 占位符，仅接受 `mp4`/`mov`/`m4v`，路径相对 Markdown 文件解析且须存在非空；围栏代码块与行内代码中的写法不会被提取。视频不进入图片管线，`--repair` 不执行该流程。
+
+完整正文写入在图片上传完成后，逐条选中对应占位符，点击编辑器“视频”入口（优先 `#js_editor_insertvideo`），选择“上传视频/本地上传”，经隐藏 `input[type=file][accept*=video]` 设置文件，等待上传/转码就绪后按需填写标题并点击“确定/插入”。要求插入前后视频节点数量增加；随后删除锚点文本并确认正文无 `WECHATVIDPH_\d+` 残留，否则停止保存。公众号未实名时平台禁止上传视频，必须报错并保留 ID。
+
+独立重开时统计 `video,iframe,mpvideo,[class*=video_iframe],[class*=mpvideo]` 节点数量，要求不少于本次期望视频数；未达标保持 `saved-unverified` 并写入 `last-verification-failure.json`（含 `videosOk` 与视频计数）。诊断可用 `WECHAT_DEBUG_VIDEO=1`、`WECHAT_VIDEO_SCREENSHOT`（私有路径）与 `WECHAT_VIDEO_UPLOAD_TIMEOUT_MS`（默认 600000ms）。

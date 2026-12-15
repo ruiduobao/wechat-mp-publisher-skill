@@ -1,80 +1,131 @@
 # WeChat MP Publisher Skill
 
-**把 Markdown 变成排版好的微信公众号草稿：自动拉稿、核查论文与图片、上传图片和视频，保存后独立重开逐项验收。只存草稿，不发表。**
+把 GitHub 仓库链接交给你的 AI Agent，它就能把本地 Markdown 推文核查、排版并安全保存到微信公众号草稿箱——**只存草稿，不发表**。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Node >= 20](https://img.shields.io/badge/Node-%3E%3D20-green)
-![Bun >= 1.4](https://img.shields.io/badge/Bun-%3E%3D1.4-orange)
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Node-%3E%3D20-green.svg" alt="Node" />
+  <img src="https://img.shields.io/badge/Bun-%3E%3D1.4-orange.svg" alt="Bun" />
+  <img src="https://img.shields.io/badge/Protocol-Chrome%20CDP-red.svg" alt="Chrome CDP" />
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome" /></a>
+</p>
+
+> 面向 **ZCode / Claude Code / Codex** 等 Agent 的开源技能：无需企业认证、无需 AppID/AppSecret、无需公网 IP 白名单，直接复用本机专用浏览器的公众号登录态。
 
 ---
 
 ## 它能做什么
 
-- **拉取最新推文**：从你的私有 GitHub 内容仓库增量同步，报告提交、下载与命名问题。
-- **发布前核查**：论文题名、DOI/arXiv、原文链接、图片完整性；有问题先拦截，不把可疑内容写进草稿箱。
-- **维护登录态**：复用专用 Edge 配置目录探测公众号后台是否可用，不读、不导出 Cookie。
-- **排版与素材**：Markdown → 微信排版，本地图片逐张上传，视频按 `[[VIDEO:文件]]` 标记上传插入。
-- **保存并复验**：先保全草稿 ID，再另开独立标签重开同一草稿，逐项核对正文、图片顺序、零空行、标题、作者、封面与名片。
-- **日常自动化**：单篇目录按时间自动导入；同论文改写稿、不可打开草稿会自动暂扣，避免重复建稿。
-- **多主题排版**：内置 10 种风格主题，`--theme` 直接切换。
-
-| 同步与核查 | 保存后独立复验 |
-|---|---|
-| ![同步输出](docs/images/sync-output.png) | ![复验报告](docs/images/reopen-report.png) |
-
-![在线核查](docs/images/verify-output.png)
+- **增量拉取**：从你的私有 GitHub 推文仓库拉取 Markdown 与配图到本机只读镜像，记录提交、命中/下载/移除数量并审计命名问题。
+- **核查真伪**：自动检查论文题目、DOI（Crossref / doi.org 标题比对）、arXiv、原文链接、本地图片与占位符；`WARN` / `FAIL` 逐篇跟进官网二次核验。
+- **检查登录态**：`--keepalive` 在专用浏览器 Profile 中探测官方后台首页，返回 `healthy` / `needs-qr` / `unknown`，不读取也不输出 Cookie。
+- **微信公众号排版**：完整的 Markdown 转公众号 HTML，零缩进、零异常空行，正文首位保留唯一完整 `<h1>`，列表外题可用 ≤15 字短标题覆写。
+- **图片与视频插入**：图片经 CDP 直传微信素材并做 32×32 RGBA 像素顺位校验；本地 `mp4/mov/m4v` 视频走编辑器原生上传流程插入，并在重开后核对保留。
+- **只存草稿**：所有写入止于保存草稿，绝不点击发表、群发或通知关注者，也不擅自删除历史草稿。
+- **8 项独立重开复验**：保存拿到 `appmsgid` 后，另开独立标签页物理重开同一草稿，逐项核对正文文字与图片顺序、零空行/无异常缩进、首位唯一 H1、文末原生名片、封面、作者、外部标题、正文图片集合无损；含视频的稿件追加视频保留检查。
+- **单篇自动同步**：`公众号/单篇` 目录中的未导入稿件按目录时间顺序当轮自动导入并发布，不再逐篇等待人工确认（源镜像保持只读）。
+- **隔离与待决清晰可查**：同论文改写稿触发身份判重暂扣；非普通长文/图片轮播与已定时草稿保留原 ID；同一 `articleId + appmsgid` 两次无法打开（`320003`）进入隔离台账；失败明细写入 `last-verification-failure.json`，暂扣与隔离附数量和最久天数，超过 3 天升级提醒。
 
 ---
 
-## 交给你的 Agent 安装
+## 把仓库链接交给 Agent：可直接复制的安装/启动提示词
 
-把这个仓库链接和下面这段话一起发给你的 Agent（ZCode / Claude Code / Codex 等）：
+将下面整段复制给你的 Agent，把 `<仓库 URL>` 换成实际仓库地址（私有部署时可同时替换私有内容仓库与本地路径）：
 
 ```text
-请安装并运行这个微信公众号草稿发布技能：
-https://github.com/ruiduobao/wechat-mp-publisher-skill
+请把 <仓库 URL> 克隆到本机固定目录（例如 ~/wechat-mp-publisher-skill），并把它安装为你的 Agent 技能（用户技能目录使用符号链接，不要复制代码副本）。
+然后阅读仓库根目录的 SKILL.md、AGENTS.md 和 references/ 下的操作手册，严格按其中的统一启动器执行。
 
-要求：
-1) 先读 SKILL.md，按其中的配置说明检查本机依赖与 .env；
-2) 只保存草稿，绝不发表、群发或通知关注者；
-3) 先运行 node bin/launch-publisher.mjs --check --verify 只读核查，
-   再按需保存草稿并做独立重开复验；
-4) 不要打印 token、Cookie 或私有正文。
+环境与配置：
+1. 检查 Node.js ≥ 20、Bun ≥ 1.4、本机 Edge 或 Chrome。
+2. 运行 bun install --frozen-lockfile。
+3. 从 .env.example 复制出 .env，按配置说明填入我的源目录、私有状态目录、作者与名片账号；如使用私有 GitHub 推文仓库，再配置 GITHUB_SYNC_* 变量。任何 token、Cookie、私有正文和状态都不要写入仓库或提交到 Git。
+4. 运行 node bin/launch-publisher.mjs --help 核对可用参数。
+
+硬性边界：
+- 只保存微信公众号草稿（Drafts Only）。绝对不要发表、群发、通知关注者或删除历史草稿。
+- 所有正式操作只走 node bin/launch-publisher.mjs，不要另写旁路脚本。
+- 源目录只读；状态、缓存、封面、日志、截图只放私有目录。
+- 正式写入前先完成核查（--check --verify），遇到 WARN/FAIL 逐篇官网核实；无法核实的稿件暂扣。
+- 首次需要扫码时，只在我的专用浏览器 Profile 中由我人工扫码，不要截图或输出登录凭据。
+- 保存后必须等待独立重开复验结果，未通过不得声称成功。
+
+先运行只读预检，向我汇报当前状态与待办，再按我的指令同步。
 ```
 
-Agent 会自行完成：安装依赖 → 同步主题 → 检查配置 → 只读预检 → 保存草稿 → 独立复验。缺少 `.env` 或登录失效时，它会停下来告诉你需要配置什么或扫码。
+**首次启动建议按顺序运行**（Agent 会代你执行）：
+
+```bash
+node scripts/sync-from-github.mjs                  # 如配置了私有源；拉取失败即停
+node bin/launch-publisher.mjs --check --verify      # 只读预检 + 内容核查
+node bin/launch-publisher.mjs --keepalive           # 需要写入时先确认登录态
+node bin/launch-publisher.mjs --titles ./private-data/titles-override.json
+```
+
+首次真实写入会以独立脱管进程启动带调试端口的专用浏览器（隔离 Profile，不影响日常浏览器）。如探测到需要登录，请在专用窗口人工扫码后重跑；会话期限由微信平台控制。
 
 ---
 
 ## 常用一句话指令
 
-对 Agent 说这些话即可：
+把仓库链接按上面的提示词交给 Agent 后，日常只需要说：
 
-- “拉取最新推文，核查后存草稿。”
-- “把这篇更新到公众号草稿箱：`<文件路径或文章标题>`”
-- “只查一下公众号登录还在不在。”
-- “这篇图片换了，按原草稿 ID 重做并复验。”
-- “用 ocean 主题排这篇。”
+| 你对 Agent 说 | 它会做什么 |
+|---|---|
+| “拉取最新推文，核查后把就绪的存到公众号草稿箱” | 增量拉取 → `--check --verify` → 探测登录态 → 保存草稿 → 独立重开复验 |
+| “查一下本地有没有关于「关键词」的稿，最新一篇是什么状态” | `--check --search "关键词"` / `--check --latest`，只读定位 |
+| “只检查一下公众号登录态” | `--keepalive`，返回 `healthy` / `needs-qr` / `unknown` |
+| “这篇文章标题太长，给我起个 15 字内的短标题并更新草稿” | `bun run titles` 合并映射 → 单篇保存/更新 |
+| “X 这篇更新没成功，看一下为什么” | 查 `--check --id`、重开复验与 `last-verification-failure.json`，按原因处理或暂扣 |
+| “把旧草稿的作者/封面/名片修一下，不要新建” | `--repair --id <articleId>` 原地修补 |
+| “用最新源文重建这篇原草稿的正文和图片” | `--refresh-content --id <articleId>`，保存回同一微信 ID |
+| “写一篇/改一篇本地文章，检查后存草稿” | 先核查 `--check --verify`，再单篇 `--id` 保存并复验 |
+
+更多参数以 `node bin/launch-publisher.mjs --help` 为准；`articleId` 形如 `muse:YYYYMMDD_HHMM:01`，`appmsgid` 为微信草稿数字 ID。
+
+---
+
+## 真实生产截图
+
+以下图片由真实生产命令日志文字渲染（仅脱敏 ID、账号、token 与私有链接，未启动浏览器截图）：
+
+### 1. 增量同步输出
+
+![增量同步输出](docs/images/sync-output.png)
+
+### 2. 推文/论文核查输出
+
+![核查输出](docs/images/verify-output.png)
+
+### 3. 独立重开复验 8 项
+
+![独立重开复验 8 项](docs/images/reopen-8-checks.png)
 
 ---
 
 ## 安全边界
 
-- **仅草稿**：只点保存草稿，不发表、不群发、不通知关注者，不删除历史草稿。
-- **来源只读**：同步镜像和你自己的稿件目录不被修改；修正只在内存或本地副本中生效。
-- **私有状态隔离**：账号状态、标题映射、封面、日志与截图都在本机私有目录，不进入公开仓库。
-- **登录只在专用窗口**：扫码续期要在专用浏览器窗口完成，其它浏览器登录同一账号可能顶掉会话。
+- **只存草稿**：仅点击保存草稿；绝不发表、群发、通知关注者，也不擅自删除历史草稿。
+- **会话与登录**：登录态和会话期限由微信平台控制；探测到登录页时只在专用浏览器 Profile 中由用户人工扫码，不输出 Cookie、token 或登录 URL。
+- **数据隔离**：源目录对发布器只读；草稿历史、锁、缓存、封面、标题映射、日志与失败明细全部留在仓库外或已忽略的私有目录。私有正文、截图和凭据不进入公开仓库。
+- **内容核查**：正式写入前默认执行论文/DOI/arXiv/链接/图片核查，`WARN` 与 `FAIL` 默认拦截；无法核实的稿件暂扣而非猜测放行。
+- **特殊草稿不动**：非普通长文、图片轮播、已定时发表（`320005`）和反复无法打开的草稿（`320003`）保留原 ID 并进入待决/隔离记录，不另建替代稿。
+- **专用浏览器**：只操作任务自有 Profile 和标签页，不关闭用户日常浏览器或其他标签页。
 
 ---
 
-## 需要什么环境
+## 技术细节
 
-Windows + 已登录公众号后台的 Edge/Chrome + Node 20 / Bun 1.4。首次配置见 [references/configuration.md](references/configuration.md)；完整能力与限制见 [SKILL.md](SKILL.md)，常见问题见 [references/troubleshooting.md](references/troubleshooting.md)。
+基于 Node.js ≥ 20 + Bun ≥ 1.4 的 TypeScript 引擎，通过 Chrome/Edge DevTools Protocol 驱动隔离 Profile 的专用浏览器，使用原生复制粘贴、逐图直传、占位符原生替换、进程锁与 SHA-256 指纹状态机完成「核查 → 排版 → 保存草稿 → 独立重开复验」。
 
-> 视频上传受公众号资质限制：账号未实名时微信会拒绝视频素材上传，工具会明确报错并保留草稿，不会伪造成功。
+详细手册见：
 
----
+- [日常操作手册](references/operations.md) · [配置说明](references/configuration.md) · [定时巡检提示词](references/cron-scheduling-prompt.md)
+- [编辑器可靠性](references/editor-reliability.md) · [标题与间距规则](references/title-and-spacing-rules.md) · [架构说明](references/architecture.md)
+- [独立测试与验收](references/testing.md) · [故障排查](references/troubleshooting.md) · [事故复盘](references/lessons-learned.md) · [交接说明](references/handoff-prompt.md)
+- 技能定义：[SKILL.md](SKILL.md) · 仓库规范：[AGENTS.md](AGENTS.md) · 配置模板：[.env.example](.env.example)
 
-## License
+## 开源许可与致谢
 
-MIT
+- 本项目采用 **[MIT License](LICENSE)** 开源，欢迎遵循 [CONTRIBUTING.md](CONTRIBUTING.md) 参与共建。
+- CDP 通信与 Markdown 转换基础源自 [baoyu-skills](https://github.com/JimLiu/baoyu-skills)（Jim Liu，MIT License）与 [doocs/md](https://github.com/doocs/md)（Doocs，WTFPL License），详见 [NOTICE](NOTICE)。

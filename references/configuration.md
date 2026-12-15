@@ -14,7 +14,7 @@
 
 本机以 `WECHAT_FP_PATH_FROM=C:\Users\Administrator\zimeiti-sync`、`WECHAT_FP_PATH_TO=F:\同步文件夹` 兼容历史图片指纹。它们只归一化指纹中的路径。实际读取由 `WECHAT_MUSE_ROOT`、`WECHAT_LOCAL_ROOT` 或记录中的历史源路径决定。迁移时保留 `source:batch:prefix` 和私有映射。
 
-拉取脚本使用仓库根私有 `.env` 或现有环境中的 `GITHUB_SYNC_TOKEN`，可通过 `GITHUB_SYNC_REPO`、`GITHUB_SYNC_REF`、`GITHUB_SYNC_DEST`、`GITHUB_SYNC_SUBDIR` 和 `GITHUB_SYNC_PROXY` 配置。主目录默认是 `公众号/每日推文`，同步 `*_本地版.md`、`*_本地版.markdown` 和图片目录。`GITHUB_SYNC_EXTRA_SUBDIRS` 默认含 `公众号/单篇`，同步额外目录的 Markdown 和图片供人工查看。发布器仅扫描配置的两个根目录下的 `YYYYMMDD_HHMM` 批次，对文件要求 `NN_` 前缀、`.md` 后缀并排除 `00_`。Muse 来源还排除名称含 `纯文本` 的文件，同一前缀优先选名称含 `本地版` 的文件。公开日志只需汇总命名问题，源文件交由生产或独立导入流程处理。
+拉取脚本使用仓库根私有 `.env` 或现有环境中的 `GITHUB_SYNC_TOKEN`，可通过 `GITHUB_SYNC_REPO`、`GITHUB_SYNC_REF`、`GITHUB_SYNC_DEST`、`GITHUB_SYNC_SUBDIR` 和 `GITHUB_SYNC_PROXY` 配置。主目录默认是 `公众号/每日推文`，同步 `*_本地版.md`、`*_本地版.markdown`、图片目录以及受管目录内的 `*.mp4`/`*.mov`/`*.m4v`（单个视频 ≤200MB，超限跳过并告警）。`GITHUB_SYNC_EXTRA_SUBDIRS` 默认含 `公众号/单篇`，同步额外目录的 Markdown 和图片供巡检按约定导入本地源批次（发布器不直接扫描额外目录）；`GITHUB_SYNC_KNOWN_ISSUES` 可用逗号分隔的子串折叠已知命名审计例外。发布器仅扫描配置的两个根目录下的 `YYYYMMDD_HHMM` 批次，对文件要求 `NN_` 前缀、`.md` 后缀并排除 `00_`。Muse 来源还排除名称含 `纯文本` 的文件，同一前缀优先选名称含 `本地版` 的文件。公开日志只需汇总命名问题，源文件交由生产或独立导入流程处理。
 
 ## 私有路径
 
@@ -31,6 +31,8 @@
 | `WECHAT_KEEPALIVE_LOG` | 首页探针的日志路径，默认 `keepalive-history.jsonl` |
 | `WECHAT_AUTHOR`、`WECHAT_PROFILE_NAME`、`WECHAT_PROFILE_DATA_ID`、`WECHAT_PROFILE_DESC_KEYWORD`、`WECHAT_PROFILE_EXCLUDED` | 作者与原生名片身份，用账号自己的值 |
 | `WECHAT_PROFILE_TEMPLATE_FILE`、`WECHAT_SKIP_PROFILE_CARD` | 默认模板 `native-card-template.html`。设 `1` 或 `true` 可跳过名片插入及核验，新账号须据此标明验收覆盖；锐多宝巡检要求验证真实名片 |
+| `WECHAT_VIDEO_UPLOAD_TIMEOUT_MS`、`WECHAT_DEBUG_VIDEO`、`WECHAT_VIDEO_SCREENSHOT` | 本地视频上传/转码单次等待上限（默认 600000 毫秒）及诊断输出/私有截图路径 |
+| `WECHAT_CITE_STATUS` | 设为 `1` 启用文末引用脚注（默认关闭） |
 
 仅在确认全新账号、独立测试路径且无既有映射时，才可初始化配置中 `WECHAT_BASELINE_FILE` 为 `[]`。否则保留原基线。基线缺失时预检会把本次发现的文章视作旧基线候选，正式运行才持久化基线。
 
