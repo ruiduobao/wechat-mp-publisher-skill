@@ -1,0 +1,211 @@
+/**
+ * card — 卡片现代主题
+ * 原创主题；版式思路参考 doocs/md（WTFPL，https://github.com/doocs/md）公开主题的卡片容器与柔和阴影。
+ * 采用自有靛蓝卡片配色，所有样式均为微信可内联的普通 CSS。
+ */
+
+section,
+container {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.78;
+  color: #1f2937;
+  letter-spacing: 0.015em;
+  text-align: left;
+  background: #f4f5f8;
+  padding: 1.2em 1em;
+  border-radius: 14px;
+}
+
+h1 {
+  display: table;
+  margin: 1.4em auto 1em;
+  padding: 0.45em 1.05em;
+  color: #ffffff;
+  background: #4f46e5;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.22);
+  font-size: 1.26em;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: center;
+}
+
+h2 {
+  margin: 2em 0 1em;
+  padding: 0.55em 0.85em;
+  color: #312e81;
+  background: #ffffff;
+  border: 1px solid #e2e5ef;
+  border-top: 4px solid #4f46e5;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.08);
+  font-size: 1.16em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+h3 {
+  margin: 1.7em 0 0.8em;
+  padding: 0.35em 0.7em;
+  color: #4338ca;
+  background: #eef0ff;
+  border-radius: 8px;
+  font-size: 1.05em;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+h4 {
+  margin: 1.4em 0 0.6em;
+  padding-left: 0.55em;
+  color: #4f46e5;
+  border-left: 3px solid #a5b4fc;
+  font-size: 1.02em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+h5,
+h6 {
+  margin: 1.2em 0 0.5em;
+  color: #4338ca;
+  font-size: 0.98em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+p {
+  margin: 1.2em 0;
+  color: #374151;
+  font-size: 16px;
+  line-height: 1.8;
+  letter-spacing: 0.015em;
+}
+
+blockquote {
+  margin: 1.5em 0;
+  padding: 1em 1.2em;
+  color: #4b5563;
+  background: #ffffff;
+  border: 1px solid #e2e5ef;
+  border-left: 4px solid #f59e0b;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  font-style: normal;
+}
+
+blockquote p {
+  margin: 0;
+  color: #4b5563;
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+strong {
+  color: #4338ca;
+  font-weight: 700;
+}
+
+em {
+  color: #6b7280;
+}
+
+a {
+  color: #4f46e5;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(79, 70, 229, 0.35);
+}
+
+code,
+.codespan {
+  padding: 0.12em 0.35em;
+  color: #3730a3;
+  background: #eef0ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 6px;
+  font-family: Menlo, Consolas, Monaco, monospace;
+  font-size: 0.9em;
+}
+
+pre.code__pre,
+.hljs.code__pre {
+  margin: 1.4em 0;
+  color: #1f2937;
+  background: #ffffff;
+  border: 1px solid #e2e5ef;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+pre.code__pre > code,
+.hljs.code__pre > code {
+  color: inherit;
+  background: transparent;
+  font-family: Menlo, Consolas, Monaco, monospace;
+}
+
+ul,
+ol {
+  margin: 1em 0;
+  color: #374151;
+}
+
+li {
+  margin: 0.35em 0;
+  color: #374151;
+  line-height: 1.78;
+}
+
+figure {
+  margin: 1.5em 0;
+  padding: 0.6em;
+  background: #ffffff;
+  border: 1px solid #e2e5ef;
+  border-radius: 10px;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  margin: 0.4em auto;
+  border: 1px solid #e2e5ef;
+  border-radius: 8px;
+}
+
+figcaption,
+.figcaption {
+  margin-top: 0.35em;
+  color: #6b7280;
+  font-size: 0.82em;
+  line-height: 1.6;
+  text-align: center;
+}
+
+table {
+  width: 100%;
+  margin: 1.4em 0;
+  border-collapse: collapse;
+  background: #ffffff;
+  font-size: 0.94em;
+}
+
+th {
+  padding: 0.5em 0.7em;
+  color: #3730a3;
+  background: #eef0ff;
+  border: 1px solid #e2e5ef;
+  font-weight: 600;
+}
+
+td {
+  padding: 0.5em 0.7em;
+  color: #374151;
+  border: 1px solid #e2e5ef;
+}
+
+hr {
+  margin: 2em 0;
+  border: none;
+  border-top: 1px solid #d1d5db;
+}

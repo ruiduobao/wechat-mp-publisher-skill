@@ -150,6 +150,44 @@ node bin/launch-publisher.mjs --help
 
 ---
 
+## 排版主题
+
+除 `baoyu-md` 自带的 `default`、`grace`、`simple`、`modern` 外，本仓库在 [`themes/`](themes/) 内置 10 个独立编写的微信排版主题（所有样式均为普通 CSS，由 `baoyu-md` 在渲染时内联到元素，不依赖 `<style>` 标签或外部资源）：
+
+| 主题名 | 风格 | 主要特征 |
+|---|---|---|
+| `ocean` | 海蓝清爽 | 胶囊形 H1、蓝底左栏 H2、淡蓝细边框 |
+| `vermilion` | 朱砂 editorial | 衬线正文、双线居中 H1、朱红实底 H2 |
+| `jade` | 青玉轻量 | 青绿圆角标签、H3 胶囊标题、淡绿描边 |
+| `amber` | 琥珀暖阳 | 暖黄胶囊 H1、琥珀左栏 H2、橙色表头 |
+| `violet` | 紫罗兰柔光 | 居中胶囊 H2、双线 H3、大圆角引用 |
+| `cyan` | 青蓝科技 | 左竖线 H1、上下细线 H2、虚线引用 |
+| `olive` | 橄榄自然 | 衬线正文、双线居中 H1、右侧圆角 H2 |
+| `ink` | 水墨报刊 | 黑白双线标题、墨色表头、方角图片 |
+| `card` | 卡片现代 | 浅灰底卡片容器、靛蓝顶边 H2、柔和阴影 |
+| `magazine` | 玫瑰杂志 | 衬线正文、居中玫瑰 H2、书版三线表 |
+
+使用方式：
+
+```bash
+# 安装依赖时自动同步（postinstall），也可显式执行或校验
+bun run themes:install
+bun run themes:check
+
+# 渲染时通过 --theme 指定任意新主题
+bun run scripts/md-to-wechat.ts article.md --theme ocean
+```
+
+`scripts/install-themes.mjs` 只把 `themes/*.css` 复制到 `node_modules/baoyu-md/dist/themes/`（`baoyu-md` 运行时实际加载目录，不写其 `src/themes`），并校验 10 个主题齐全、无 `@import`/`url(...)` 外部资源且目标文件与源文件一致。离线测试：
+
+```bash
+bun test scripts/md-to-wechat-themes.test.ts
+```
+
+主题版式思路参考了开源项目 [doocs/md](https://github.com/doocs/md)（WTFPL License）的公开内置主题；本仓库 10 个主题的配色与组合均为独立编写，未复制 GPL 或其他 copyleft 项目代码。
+
+---
+
 ## 作为 AI Agent Skill 安装（ZCode / Claude Code）
 
 本仓库根目录自带完整规范的 [`SKILL.md`](SKILL.md) 与 `references/` 手册，可直接安装为通用 Agent 技能：
@@ -173,6 +211,9 @@ node bin/launch-publisher.mjs --help
 | [`scripts/batch-fast-wechat.ts`](scripts/batch-fast-wechat.ts) | 单窗口多标签批处理引擎、原生复制粘贴调度、保存与独立重开复验 |
 | [`scripts/draft-state.ts`](scripts/draft-state.ts) | 双源扫描、SHA-256 指纹、原子状态合并、进程互斥锁与候选 ID 防重 |
 | [`scripts/article-content.ts`](scripts/article-content.ts) | Markdown 渲染、原生选区重试、逐图直传与 32×32 像素顺位校验 |
+| [`scripts/md-to-wechat.ts`](scripts/md-to-wechat.ts) | Markdown 转微信 HTML 入口，`--theme` 支持内置与 10 个本地主题 |
+| [`scripts/install-themes.mjs`](scripts/install-themes.mjs) | 将 `themes/*.css` 安装到 `baoyu-md/dist/themes` 并做完整性/离线校验 |
+| [`themes/`](themes/) | 10 个本地微信排版主题 CSS（独立编写，版式思路参考 doocs/md WTFPL） |
 | [`scripts/editor-input.ts`](scripts/editor-input.ts) | 任务自有空白标签原生 HTML 复制粘贴与新正文替代轮询 |
 | [`scripts/editor-mode.ts`](scripts/editor-mode.ts) | 普通长文可见性/可编辑性守卫，拦截图片轮播消息隐藏镜像 |
 | [`scripts/editor-features.ts`](scripts/editor-features.ts) | 完整原题 H1、2.35:1 封面裁剪选择、原生 `mp-common-profile` 名片与巡检 |

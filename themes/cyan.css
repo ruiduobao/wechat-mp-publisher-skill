@@ -1,0 +1,199 @@
+/**
+ * cyan — 青蓝科技主题
+ * 风格参考：doocs/md（WTFPL，https://github.com/doocs/md）simple 主题（@okooo5km）的细线框体系，
+ * 改为自有青蓝配色与虚线引用，所有样式均为微信可内联的普通 CSS。
+ */
+
+section,
+container {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.8;
+  color: #1f3338;
+  letter-spacing: 0.015em;
+  text-align: left;
+  background: #ffffff;
+}
+
+h1 {
+  margin: 1.5em 0 1em;
+  padding: 0.25em 0.6em;
+  color: #0e7490;
+  border-left: 8px solid #06b6d4;
+  border-bottom: 1px solid #a5f3fc;
+  font-size: 1.3em;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+}
+
+h2 {
+  margin: 2em 0 1em;
+  padding: 0.3em 0;
+  color: #155e75;
+  border-top: 1px solid #cffafe;
+  border-bottom: 2px solid #22d3ee;
+  font-size: 1.2em;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+}
+
+h3 {
+  margin: 1.7em 0 0.8em;
+  padding: 0.22em 0.6em;
+  color: #0891b2;
+  background: #ecfeff;
+  border-left: 4px solid #22d3ee;
+  font-size: 1.08em;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+h4 {
+  margin: 1.4em 0 0.6em;
+  padding-bottom: 0.15em;
+  color: #0e7490;
+  border-bottom: 1px dashed #67e8f9;
+  font-size: 1.02em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+h5,
+h6 {
+  margin: 1.2em 0 0.5em;
+  color: #0e7490;
+  font-size: 0.98em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+p {
+  margin: 1.3em 0;
+  color: #1f3338;
+  font-size: 16px;
+  line-height: 1.85;
+  letter-spacing: 0.015em;
+}
+
+blockquote {
+  margin: 1.6em 0;
+  padding: 1em 1.2em;
+  color: #164e63;
+  background: #ecfeff;
+  border: 1px dashed #67e8f9;
+  border-left: 4px solid #06b6d4;
+  border-radius: 0;
+  font-style: normal;
+}
+
+blockquote p {
+  margin: 0;
+  color: #164e63;
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+strong {
+  color: #0e7490;
+  font-weight: 800;
+}
+
+em {
+  color: #3b6b78;
+}
+
+a {
+  color: #0891b2;
+  text-decoration: none;
+  border-bottom: 1px solid #67e8f9;
+}
+
+code,
+.codespan {
+  padding: 0.12em 0.35em;
+  color: #155e75;
+  background: #ecfeff;
+  border: 1px solid #a5f3fc;
+  border-radius: 2px;
+  font-family: Menlo, Consolas, Monaco, monospace;
+  font-size: 0.9em;
+}
+
+pre.code__pre,
+.hljs.code__pre {
+  margin: 1.4em 0;
+  color: #1f3338;
+  background: #f0fdff;
+  border: 1px solid #a5f3fc;
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+pre.code__pre > code,
+.hljs.code__pre > code {
+  color: inherit;
+  background: transparent;
+  font-family: Menlo, Consolas, Monaco, monospace;
+}
+
+ul,
+ol {
+  margin: 1em 0;
+  color: #1f3338;
+}
+
+li {
+  margin: 0.35em 0;
+  color: #1f3338;
+  line-height: 1.8;
+}
+
+figure {
+  margin: 1.6em 0;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  margin: 0.8em auto;
+  border: 1px solid #a5f3fc;
+  border-radius: 2px;
+}
+
+figcaption,
+.figcaption {
+  margin-top: 0.35em;
+  color: #0e7490;
+  font-size: 0.82em;
+  line-height: 1.6;
+  text-align: center;
+}
+
+table {
+  width: 100%;
+  margin: 1.4em 0;
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+
+th {
+  padding: 0.5em 0.7em;
+  color: #155e75;
+  background: #cffafe;
+  border: 1px solid #67e8f9;
+  font-weight: 600;
+}
+
+td {
+  padding: 0.5em 0.7em;
+  color: #1f3338;
+  border: 1px solid #a5f3fc;
+}
+
+hr {
+  margin: 2em 0;
+  border: none;
+  border-top: 1px dashed #67e8f9;
+}

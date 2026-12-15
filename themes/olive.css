@@ -1,0 +1,200 @@
+/**
+ * olive — 橄榄自然主题
+ * 风格参考：doocs/md（WTFPL，https://github.com/doocs/md）default 主题的分隔栏与圆角引用，
+ * 改为自有橄榄配色与衬线正文，所有样式均为微信可内联的普通 CSS。
+ */
+
+section,
+container {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, "Times New Roman", serif;
+  font-size: 16px;
+  line-height: 1.85;
+  color: #2f3324;
+  letter-spacing: 0.025em;
+  text-align: left;
+  background: #fdfdf7;
+}
+
+h1 {
+  margin: 1.6em 0 1em;
+  padding: 0.35em 0;
+  color: #4d5a2a;
+  border-top: 1px solid #8a9a5b;
+  border-bottom: 1px solid #8a9a5b;
+  font-size: 1.32em;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+  letter-spacing: 0.06em;
+}
+
+h2 {
+  margin: 2.1em 0 1em;
+  padding: 0.4em 0.85em;
+  color: #4d5a2a;
+  background: #f1f4e4;
+  border: 1px solid #c9d3a8;
+  border-left: 6px solid #7c8c45;
+  border-radius: 0 20px 20px 0;
+  font-size: 1.19em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+h3 {
+  margin: 1.8em 0 0.8em;
+  padding: 0 0 0.25em 0.65em;
+  color: #5c6b31;
+  border-left: 3px dotted #8a9a5b;
+  border-bottom: 1px solid #dfe5cb;
+  font-size: 1.09em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+h4 {
+  margin: 1.5em 0 0.6em;
+  color: #6b7a3a;
+  font-size: 1.02em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+h5,
+h6 {
+  margin: 1.2em 0 0.5em;
+  color: #5c6b31;
+  font-size: 0.98em;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+p {
+  margin: 1.3em 0;
+  color: #2f3324;
+  font-size: 16px;
+  line-height: 1.9;
+  letter-spacing: 0.025em;
+}
+
+blockquote {
+  margin: 1.6em 0;
+  padding: 1em 1.2em;
+  color: #4a5238;
+  background: #f7f8ee;
+  border: 1px solid #dfe5cb;
+  border-left: 4px solid #8a9a5b;
+  border-radius: 6px;
+  font-style: normal;
+}
+
+blockquote p {
+  margin: 0;
+  color: #4a5238;
+  font-size: 15px;
+  line-height: 1.85;
+}
+
+strong {
+  color: #4d5a2a;
+  font-weight: 700;
+}
+
+em {
+  color: #5f6847;
+}
+
+a {
+  color: #5c6b31;
+  text-decoration: none;
+  border-bottom: 1px solid #a8b577;
+}
+
+code,
+.codespan {
+  padding: 0.12em 0.35em;
+  color: #4d5a2a;
+  background: #f1f4e4;
+  border: 1px solid #c9d3a8;
+  border-radius: 3px;
+  font-family: Menlo, Consolas, Monaco, monospace;
+  font-size: 0.9em;
+}
+
+pre.code__pre,
+.hljs.code__pre {
+  margin: 1.4em 0;
+  color: #2f3324;
+  background: #f8f9f0;
+  border: 1px solid #c9d3a8;
+  border-left: 4px solid #8a9a5b;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+pre.code__pre > code,
+.hljs.code__pre > code {
+  color: inherit;
+  background: transparent;
+  font-family: Menlo, Consolas, Monaco, monospace;
+}
+
+ul,
+ol {
+  margin: 1em 0;
+  color: #2f3324;
+}
+
+li {
+  margin: 0.35em 0;
+  color: #2f3324;
+  line-height: 1.85;
+}
+
+figure {
+  margin: 1.6em 0;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  margin: 0.8em auto;
+  border: 1px solid #c9d3a8;
+  border-radius: 0;
+}
+
+figcaption,
+.figcaption {
+  margin-top: 0.35em;
+  color: #6b7455;
+  font-size: 0.82em;
+  line-height: 1.6;
+  text-align: center;
+}
+
+table {
+  width: 100%;
+  margin: 1.4em 0;
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+
+th {
+  padding: 0.5em 0.7em;
+  color: #4d5a2a;
+  background: #e8edda;
+  border: 1px solid #c9d3a8;
+  font-weight: 600;
+}
+
+td {
+  padding: 0.5em 0.7em;
+  color: #2f3324;
+  border: 1px solid #dfe5cb;
+}
+
+hr {
+  margin: 2em 0;
+  border: none;
+  border-top: 1px solid #c9d3a8;
+}

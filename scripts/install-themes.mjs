@@ -2,15 +2,28 @@
 /**
  * 把仓库内 themes/*.css 安装到 baoyu-md 的运行时主题目录。
  *
- * baoyu-md 通过读取 node_modules/baoyu-md/dist/themes 下的同名 CSS 文件
- * 发现并加载主题，因此新增主题必须在安装依赖或启动发布器时同步到该目录。
- * 本脚本同时校验主题清单完整性、CSS 无外部资源引用，以及目标文件与源文件一致。
+ * baoyu-md 运行时通过读取 node_modules/baoyu-md/dist/themes 下的同名 CSS 文件
+ * 发现并加载主题，因此新增主题必须在安装依赖后同步到该目录。
+ * 本脚本只写入 dist/themes（不写 src/themes，避免重复计数或误改包源码），
+ * 同时校验主题清单完整性、CSS 无外部资源引用，以及目标文件与源文件一致。
+ * 触发方式：package.json 的 postinstall，或显式执行 bun run themes:install / themes:check。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const EXPECTED_THEME_NAMES = ['ocean', 'vermilion', 'jade'];
+export const EXPECTED_THEME_NAMES = [
+  'amber',
+  'card',
+  'cyan',
+  'ink',
+  'jade',
+  'magazine',
+  'ocean',
+  'olive',
+  'vermilion',
+  'violet',
+];
 
 export const REQUIRED_THEME_SELECTORS = ['h1', 'h2', 'h3', 'p', 'blockquote', 'pre.code__pre', 'table', 'img'];
 
@@ -62,11 +75,9 @@ export function installThemes(options = {}) {
   if (!fs.existsSync(sourceDir)) {
     throw new Error(`[install-themes] 主题源目录不存在: ${sourceDir}`);
   }
-  if (!fs.existsSync(targetDir)) {
-    if (checkOnly) {
-      throw new Error(`[install-themes] 目标主题目录不存在: ${targetDir}（先执行 bun install）`);
-    }
-    fs.mkdirSync(targetDir, { recursive: true });
+  const packageDistDir = path.dirname(targetDir);
+  if (!fs.existsSync(packageDistDir)) {
+    throw new Error(`[install-themes] 未找到 baoyu-md 运行时目录: ${packageDistDir}（请先执行 bun install）`);
   }
 
   const actualNames = fs
@@ -81,20 +92,34 @@ export function installThemes(options = {}) {
     );
   }
 
-  let copied = 0;
+  // 第一阶段：先完整校验所有源 CSS，任何错误都在写入前失败，避免半安装状态。
+  const themes = new Map();
   for (const name of actualNames) {
-    const sourcePath = path.join(sourceDir, `${name}.css`);
-    const targetPath = path.join(targetDir, `${name}.css`);
-    const css = fs.readFileSync(sourcePath, 'utf-8');
+    const css = fs.readFileSync(path.join(sourceDir, `${name}.css`), 'utf-8');
+    themes.set(name, css);
     errors.push(...validateThemeCss(name, css));
+  }
+  if (errors.length > 0) {
+    throw new Error(`[install-themes] 校验失败:\n- ${errors.join('\n- ')}`);
+  }
 
-    if (checkOnly) {
+  // 第二阶段：只写 dist/themes（运行时实际加载目录），并逐文件回读确认。
+  let copied = 0;
+  if (checkOnly) {
+    for (const [name, css] of themes) {
+      const targetPath = path.join(targetDir, `${name}.css`);
       if (!fs.existsSync(targetPath)) {
         errors.push(`${name}: 未安装到 ${targetPath}`);
       } else if (fs.readFileSync(targetPath, 'utf-8') !== css) {
         errors.push(`${name}: 已安装文件与 themes/${name}.css 不一致`);
       }
-    } else {
+    }
+  } else {
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+    for (const [name, css] of themes) {
+      const targetPath = path.join(targetDir, `${name}.css`);
       fs.writeFileSync(targetPath, css, 'utf-8');
       copied += 1;
       if (fs.readFileSync(targetPath, 'utf-8') !== css) {
@@ -102,7 +127,6 @@ export function installThemes(options = {}) {
       }
     }
   }
-
   if (errors.length > 0) {
     throw new Error(`[install-themes] 校验失败:\n- ${errors.join('\n- ')}`);
   }

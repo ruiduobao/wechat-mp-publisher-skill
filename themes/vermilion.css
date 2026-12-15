@@ -1,7 +1,7 @@
 /**
  * vermilion — 朱砂红 editorial 主题
- * 风格参考：doocs/md（WTFPL，https://github.com/doocs/md）与 mdnice（GPL-3.0）的红色系排版思路，
- * 使用自有朱砂配色与中式序号装饰，所有样式均为微信可内联的普通 CSS。
+ * 原创主题；版式思路参考 doocs/md（WTFPL，https://github.com/doocs/md）公开主题。
+ * 使用自有朱砂配色与双线标题，所有样式均为微信可内联的普通 CSS。
  */
 
 section,
@@ -57,12 +57,6 @@ h4 {
   font-size: 1.02em;
   font-weight: 700;
   line-height: 1.5;
-}
-
-h4::before {
-  content: "◆ ";
-  color: #d94b42;
-  font-size: 0.75em;
 }
 
 h5,
