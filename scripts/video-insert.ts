@@ -608,7 +608,7 @@ async function restorePlaceholderFromAnchor(
       anchorGone: !!editor && !text.includes(${JSON.stringify(marker)}),
     };
   })()`).catch(() => null);
-  if (!state || state.anchorGone) return true;
+  if (state && state.anchorGone) return true;
 
   // 最后兜底：选中锚点执行原生删除，至少保证锚点不残留
   const deleted = await evaluatePage<boolean>(session, `(() => {
@@ -682,7 +682,10 @@ export async function insertVideosIntoProseMirror(
         const found = await locatePlaceholderAndSetAnchor(session, item.placeholder, anchorId);
         if (!found) throw new Error(`正文中未定位到视频占位符: ${item.placeholder}`);
         // 记录点击/确认前的旧视频节点引用，确保只把本次新增节点当作插入结果（相邻多视频不误判）
-        await snapshotVideoBaseline(session, anchorId);
+        const baselineCaptured = await snapshotVideoBaseline(session, anchorId);
+        if (!baselineCaptured) {
+          console.warn('[video-insert] ⚠️ 未能记录旧视频基线，将按计数增量判定插入结果');
+        }
 
         stage = 'open-video-dialog';
         if (!(await clickVideoButton(session))) {
