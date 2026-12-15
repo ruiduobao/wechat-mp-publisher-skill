@@ -16,6 +16,7 @@ description: 从私有 GitHub 同步 Muse 推文，核查来源、论文和图�
 | 只查登录 | 单独运行 `node bin/launch-publisher.mjs --keepalive`。记录程序退出码与首页状态。 |
 | 原草稿换图或更新正文 | 用 `--check --id <articleId>` 定位，按正文和图片指纹处理；显式重建用 `--refresh-content --id <articleId>`，读取该 ID 自己的源稿。 |
 | 只修作者、外题、封面、名片等 | `--repair --id <articleId>`。多 H1、首标题混入正文或尚有正文待验收时，走完整重建。 |
+| 指定排版主题 | 在发布/重建命令追加 `--theme <名称>`（默认 `grace`；可选 `default`、`grace`、`simple`、`modern` 及本地 `ocean`、`vermilion`、`jade`、`amber`、`violet`、`cyan`、`olive`、`ink`、`card`、`magazine`，本地主题需已执行 `bun run themes:install`）。 |
 
 `articleId` 形如 `muse:YYYYMMDD_HHMM:01`，`appmsgid` 是微信返回的数字草稿 ID。命令参数传前者，保存后用后者独立重开。同源同批次同序号会共用 `articleId`。将只读定位改为显式单篇写入前，先对上源文件、主论文和原草稿，否则暂扣。其余参数以 `node bin/launch-publisher.mjs --help` 为准。
 
@@ -25,7 +26,7 @@ description: 从私有 GitHub 同步 Muse 推文，核查来源、论文和图�
 2. **探测会话**。单独运行 `--keepalive`。`healthy/0` 表示此刻专用 Profile 能打开已认证首页；`needs-qr/3` 提示在专用窗口扫码；`unknown/4` 可重试，仍无法确认就停在写入前。巡检另跑 `node scripts/session-expiry.mjs`，按本次测量报告剩余时间，不足 24 小时提醒。专用浏览器按 Profile 和实际 WebSocket 定位，只关闭任务标签。不要将登录地址、Cookie、会话参数或私有正文写入报告。
 3. **核查内容**。运行 `node bin/launch-publisher.mjs --check --verify`，确认报告中确有目标篇及待核的链接。被隔离、缺图或已跳过的稿件可能没有在线核查结果。逐篇核对主论文题名、DOI/arXiv、关键事实、原始链接、本地图和内部留底标记。每个 WARN/FAIL 都要到期刊、出版社、arXiv、数据机构或发布方官网核对**触发告警的具体主张**。论文页可证实题名和 DOI，数据链接还需对应资源记录。可据实改正时用 `node scripts/private-json.mjs corrections add <spec.json>` 登记私有逐字替换，再复验。仍无法核实就暂扣。官网已确认、机器核查仍受阻时，可对该 `articleId` 单独使用 `--id <articleId> --skip-verify`，记录依据。
 4. **准备写入**。为新文提炼 ≤15 个 Unicode 字符的外题，运行 `bun run titles "<articleId>=<短标题>"` 合并映射。保留完整原题作首个 H1。无正文图可用独立封面；缺图或映射损坏时保留 ID 和历史。遇同一论文改写稿，核对新旧源和草稿映射，默认暂扣；只有用户指定另建时才显式放行。切勿把旧 ID 的重建命令当成跨稿替换。
-5. **保存**。用 `node bin/launch-publisher.mjs --titles "<私有 titles-override.json 路径>"` 或明确的单篇命令，仅保存已核实的普通长文。启动器先做类型检查。保留锁、基线、候选 ID、图片轮播和已定时稿；`320005` 保留定时安排，反复 `320003` 按隔离记录处理。失败恢复见[操作手册](references/operations.md)与[故障排查](references/troubleshooting.md)。
+5. **保存**。用 `node bin/launch-publisher.mjs --titles "<私有 titles-override.json 路径>"` 或明确的单篇命令，仅保存已核实的普通长文。需要换排版时追加 `--theme <名称>`（默认 `grace`）；启动器先做类型检查。保留锁、基线、候选 ID、图片轮播和已定时稿；`320005` 保留定时安排，反复 `320003` 按隔离记录处理。失败恢复见[操作手册](references/operations.md)与[故障排查](references/troubleshooting.md)。
 
 ## 验收和报告
 

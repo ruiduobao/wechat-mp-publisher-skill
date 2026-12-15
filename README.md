@@ -176,6 +176,10 @@ bun run themes:check
 
 # 渲染时通过 --theme 指定任意新主题
 bun run scripts/md-to-wechat.ts article.md --theme ocean
+
+# 发布草稿时同样可指定主题（透传到正文渲染）
+node bin/launch-publisher.mjs --id <articleId> --theme ocean
+node bin/launch-publisher.mjs --refresh-content --id <articleId> --theme ink
 ```
 
 `scripts/install-themes.mjs` 只把 `themes/*.css` 复制到 `node_modules/baoyu-md/dist/themes/`（`baoyu-md` 运行时实际加载目录，不写其 `src/themes`），并校验 10 个主题齐全、无 `@import`/`url(...)` 外部资源且目标文件与源文件一致。离线测试：

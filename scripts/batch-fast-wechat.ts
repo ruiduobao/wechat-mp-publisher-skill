@@ -66,6 +66,7 @@ import { verifyArticleTruth } from './verify-article.ts';
 import { insertVideosIntoProseMirror } from './video-insert.ts';
 import { auditArticleMarkdown } from './publish-audit.ts';
 import { findIdentifierCollisions } from './identifier-dedup.ts';
+import { EXPECTED_THEME_NAMES } from './install-themes.mjs';
 import {
   clearDraftQuarantine,
   isDraftQuarantined,
@@ -80,6 +81,12 @@ const WECHAT_URL = 'https://mp.weixin.qq.com/';
 // -----------------------------------------------------------------------------
 // CLI 参数解析与门禁检查
 // -----------------------------------------------------------------------------
+export const BUILTIN_MARKDOWN_THEMES = ['default', 'grace', 'simple', 'modern'] as const;
+export const SUPPORTED_MARKDOWN_THEMES = [
+  ...BUILTIN_MARKDOWN_THEMES,
+  ...EXPECTED_THEME_NAMES,
+];
+
 export interface BatchCliOptions {
   dryRun: boolean;
   keepalive?: boolean;
@@ -96,6 +103,7 @@ export interface BatchCliOptions {
   batch?: string;
   days?: number;
   source: 'all' | 'local' | 'muse';
+  theme?: string;
   titleOverride?: string;
   titlesFile?: string;
   titleMap?: Record<string, string>;
@@ -124,6 +132,7 @@ export function printHelpAndExit(): never {
   --batch <batchName>       按批次目录过滤 (例如 20261106_1800)
   --days <N>                仅处理最近 N 天内的批次推文 (必须为正整数)
   --source <all|local|muse> 来源过滤 (默认 all)
+  --theme <name>            排版主题 (${SUPPORTED_MARKDOWN_THEMES.join('|')}；默认 grace)
   --title-override <title>  覆盖写入外层标题栏 (仅限单篇模式，须配合 --id 或 --latest 1)
   --titles <path.json>      加载外部短标题映射文件 (格式: { [articleId]: shortTitle })
   -h, --help                显示本帮助信息并退出 (退出码 0)
@@ -131,8 +140,8 @@ export function printHelpAndExit(): never {
   process.exit(0);
 }
 
-export function parseBatchArgs(): BatchCliOptions {
-  const args = process.argv.slice(2);
+export function parseBatchArgs(argv: string[] = process.argv.slice(2)): BatchCliOptions {
+  const args = argv;
   // 帮助优先：--help/-h 出现在任意位置都直接输出帮助并退出 0，不先被业务参数值/缺值分支拦截。
   if (args.some(a => a === '--help' || a === '-h')) {
     printHelpAndExit();
@@ -153,6 +162,7 @@ export function parseBatchArgs(): BatchCliOptions {
   let batch: string | undefined;
   let days: number | undefined;
   let source: 'all' | 'local' | 'muse' = 'all';
+  let theme: string | undefined;
   let titleOverride: string | undefined;
   let titlesFile: string | undefined;
   let titleMap: Record<string, string> | undefined;
@@ -241,6 +251,17 @@ export function parseBatchArgs(): BatchCliOptions {
         process.exit(2);
       }
       source = val;
+    } else if (a === '--theme') {
+      if (i + 1 >= args.length || args[i + 1]!.startsWith('--')) {
+        console.error('❌ 参数错误: --theme 缺少主题名称');
+        process.exit(2);
+      }
+      const val = args[++i]!;
+      if (!(SUPPORTED_MARKDOWN_THEMES as readonly string[]).includes(val)) {
+        console.error(`❌ 参数错误: 未知主题: ${val}。可选主题: ${SUPPORTED_MARKDOWN_THEMES.join(' | ')}`);
+        process.exit(2);
+      }
+      theme = val;
     } else if (a === '--title-override') {
       if (i + 1 >= args.length || args[i + 1]!.startsWith('--')) {
         console.error('❌ 参数错误: --title-override 缺少参数值');
@@ -293,7 +314,7 @@ export function parseBatchArgs(): BatchCliOptions {
     process.exit(2);
   }
 
-  return { dryRun, keepalive, verify, skipVerify, strictVerify, retryQuarantined, repair, refreshContent, id, search, latest, limit, batch, days, source, titleOverride, titlesFile, titleMap };
+  return { dryRun, keepalive, verify, skipVerify, strictVerify, retryQuarantined, repair, refreshContent, id, search, latest, limit, batch, days, source, theme, titleOverride, titlesFile, titleMap };
 }
 
 export function sanitizePublisherLog(message: unknown): string {
@@ -1294,7 +1315,11 @@ export async function processSingleArticle(
         recordVerifiedDraft(item.id, item.appmsgid, { verified: false, evidenceNotes: 'Full content update started; remains pending until independent reopen passes' }, { mode: 'full-content', outerTitle: finalOuterTitle });
       }
       console.log(`[wechat-batch] 调用 E 模块: 渲染正文与上传本地图片...`);
-      renderResult = await renderArticleContent(item.fullPath, { cacheRoot: statePaths.stateCacheDir, markdownOverride: pipelineCorrections.correctedMarkdownById.get(item.id) });
+      renderResult = await renderArticleContent(item.fullPath, {
+        cacheRoot: statePaths.stateCacheDir,
+        markdownOverride: pipelineCorrections.correctedMarkdownById.get(item.id),
+        theme: options.theme,
+      });
       const applyRes = await applyArticleContent(editSession, renderResult, { expectedTitle: item.title });
       if (!applyRes.ok) {
         throw new Error(`E 模块正文或图片上传未完全就绪: ${applyRes.error || applyRes.details}`);
@@ -1971,6 +1996,7 @@ export async function runBatchPipeline(options: BatchCliOptions = parseBatchArgs
   if (options.search) console.log(`  关键词检索: "${options.search}"`);
   if (options.latest) console.log(`  最新推文选取: 最近 ${options.latest} 篇`);
   if (options.limit) console.log(`  处理上限: ${options.limit} 篇`);
+  if (options.theme) console.log(`  排版主题: ${options.theme}`);
   if (options.days) console.log(`  天数范围: 最近 ${options.days} 天`);
   console.log(`================================================================`);
 

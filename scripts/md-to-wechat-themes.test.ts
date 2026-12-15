@@ -3,8 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
 import { convertMarkdown } from "./md-to-wechat.ts";
-import { sanitizeWechatHtml } from "./article-content.ts";
+import { renderArticleContent, sanitizeWechatHtml } from "./article-content.ts";
+import { parseBatchArgs, SUPPORTED_MARKDOWN_THEMES } from "./batch-fast-wechat.ts";
 import { EXPECTED_THEME_NAMES, installThemes } from "./install-themes.mjs";
 
 const THEME_EXPECTED_H2_STYLE: Record<string, string> = {
@@ -116,4 +120,37 @@ test("10 个新主题渲染结果互不相同、内联样式生效且无外部�
   expect(rawOutputs.size).toBe(10);
   expect(new Set(rawOutputs.values()).size).toBe(10);
   expect(new Set(sanitizedOutputs.values()).size).toBe(10);
+});
+
+test("批量 CLI --theme 接受内置与本地主题并透传到正文渲染", async () => {
+  expect(SUPPORTED_MARKDOWN_THEMES).toEqual([
+    "default",
+    "grace",
+    "simple",
+    "modern",
+    ...EXPECTED_THEME_NAMES,
+  ]);
+  for (const theme of SUPPORTED_MARKDOWN_THEMES) {
+    expect(parseBatchArgs(["--dry-run", "--theme", theme]).theme).toBe(theme);
+  }
+
+  // 通过统一启动器 --help 确认 --theme 已暴露
+  const launcher = fileURLToPath(new URL("../bin/launch-publisher.mjs", import.meta.url));
+  const help = spawnSync("node", [launcher, "--help"], { encoding: "utf-8" });
+  expect(help.status).toBe(0);
+  expect(help.stdout).toContain("--theme <name>");
+
+  const cacheRoot = path.join(tempDir, "batch-render-cache");
+  const rendered = new Map<string, string>();
+  for (const theme of ["ocean", "ink"]) {
+    const result = await renderArticleContent(markdownPath, { theme, cacheRoot });
+    try {
+      rendered.set(theme, result.html);
+    } finally {
+      result.cleanup();
+    }
+  }
+  expect(rendered.get("ocean")).not.toBe(rendered.get("ink"));
+  expect(rendered.get("ocean")).toContain("background: #f0f7fe");
+  expect(rendered.get("ink")).toContain("background: #f7f7f7");
 });
