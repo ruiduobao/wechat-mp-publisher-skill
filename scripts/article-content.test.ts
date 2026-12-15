@@ -280,6 +280,40 @@ describe('article-content 核心模块离线回归测试套件', () => {
       expect(parsed.markdown).not.toContain('[[VIDEO:');
       expect(() => extractVideoMarkers('[[VIDEO:missing.mp4]]' + '\n', dir)).toThrow(/视频文件缺失/);
     });
+
+    it('围栏代码块中的 [[VIDEO:...]] 保持原样不解析、不校验；多个标记按文档顺序编号', () => {
+      const dir = fs.mkdtempSync(path.join(tempBaseDir, 'video-marker-fence-'));
+      fs.writeFileSync(path.join(dir, 'a.mp4'), Buffer.from([0, 1, 2, 3]));
+      fs.writeFileSync(path.join(dir, 'b.mov'), Buffer.from([0, 1, 2, 3]));
+      const md = [
+        '# 标题',
+        '',
+        '```markdown',
+        '[[VIDEO:missing-in-code.mp4 | 示例不应解析]]',
+        '```',
+        '',
+        '[[VIDEO:a.mp4 | 第一段]]',
+        '',
+        '~~~~',
+        '[[VIDEO:also-missing.m4v]]',
+        '~~~~',
+        '',
+        '[[VIDEO:b.mov]]',
+        '',
+      ].join('\r\n');
+      const parsed = extractVideoMarkers(md, dir);
+      expect(parsed.videos).toHaveLength(2);
+      expect(parsed.videos.map(v => v.placeholder)).toEqual(['WECHATVIDPH_1', 'WECHATVIDPH_2']);
+      expect(path.basename(parsed.videos[0]!.localPath)).toBe('a.mp4');
+      expect(parsed.videos[0]!.title).toBe('第一段');
+      expect(path.basename(parsed.videos[1]!.localPath)).toBe('b.mov');
+      expect(parsed.videos[1]!.title).toBeUndefined();
+      // 代码块中的标记与波浪线围栏必须原样保留，且不得 throw missing file
+      expect(parsed.markdown).toContain('[[VIDEO:missing-in-code.mp4 | 示例不应解析]]');
+      expect(parsed.markdown).toContain('[[VIDEO:also-missing.m4v]]');
+      expect(parsed.markdown).toContain('WECHATVIDPH_1');
+      expect(parsed.markdown).toContain('WECHATVIDPH_2');
+    });
   });
 
   describe('normalizeArticleFooterMarkdown 页脚规范化', () => {

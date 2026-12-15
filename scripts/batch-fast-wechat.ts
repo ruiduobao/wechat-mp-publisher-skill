@@ -63,7 +63,12 @@ import {
 } from './article-content.ts';
 import { assertArticleEditor } from './editor-mode.ts';
 import { verifyArticleTruth } from './verify-article.ts';
-import { insertVideosIntoProseMirror } from './video-insert.ts';
+import {
+  insertVideosIntoProseMirror,
+  buildVideoSnapshotExpression,
+  verifyVideoPreservation,
+  type VideoPageSnapshot,
+} from './video-insert.ts';
 import { auditArticleMarkdown } from './publish-audit.ts';
 import { findIdentifierCollisions } from './identifier-dedup.ts';
 import {
@@ -1232,6 +1237,8 @@ export async function processSingleArticle(
       })()
     `);
     const initialImgSet = new Set(initialFeatures.imageUrls);
+    // 初始视频快照：repair 模式不重建正文，也必须核对原有视频数量/位置未丢失
+    const initialVideos = await evaluatePage<VideoPageSnapshot>(editSession, buildVideoSnapshotExpression());
 
     // 零图与封面就绪判定 (该阻断仅适用于纯 metadata repair 模式；create 与 content-update 会在后续由 E 模块注入图片，故不在此早拦)
     const coverOverrides = loadPrivateCoverOverrides();
@@ -1302,7 +1309,12 @@ export async function processSingleArticle(
       console.log(`[wechat-batch] ✅ E 模块正文注入与 CDN 图片就绪 (上传数: ${applyRes.insertedImagesCount}, CDN数: ${applyRes.cdnImagesCount})`);
       const videos = renderResult.videos ?? [];
       if (videos.length > 0) {
-        console.log(`[wechat-batch] 上传并插入视频 ${videos.length} 个...`);
+        console.log(
+          `[wechat-batch] 上传并插入视频 ${videos.length} 个: ` +
+            videos
+              .map(v => `${v.placeholder}=${path.basename(v.localPath)}${v.title ? `(${v.title})` : ''}`)
+              .join('; ')
+        );
         const videoRes = await insertVideosIntoProseMirror(editSession, videos);
         if (videoRes.inserted !== videoRes.expected) {
           throw new Error(`视频插入数量不符: ${videoRes.inserted}/${videoRes.expected}`);
@@ -1387,7 +1399,11 @@ export async function processSingleArticle(
         images: Array.from(editor.querySelectorAll('img:not(.ProseMirror-separator)')).map(img => img.src) };
     })()`;
     const beforeSaveContent = await evaluatePage<{ text: string; images: string[] }>(editSession, contentSnapshotExpression);
-    if (/WECHATIMGPH_\d+|⟦_anchor_ph_/.test(beforeSaveContent.text)) throw new Error('保存前仍有图片占位符，未保存');
+    const beforeSaveVideos = await evaluatePage<VideoPageSnapshot>(editSession, buildVideoSnapshotExpression());
+    const residualAnchorOrPlaceholder = beforeSaveContent.text.match(/WECHATIMGPH_\d+|WECHATVIDPH_\d+|⟦_anchor_ph_[^⟧]*⟧|⟦_anchor_vid_[^⟧]*⟧/);
+    if (residualAnchorOrPlaceholder) {
+      throw new Error(`保存前仍有图片/视频占位符或定位锚点 (${residualAnchorOrPlaceholder[0]})，未保存`);
+    }
 
     // 9. 安装网络监听并点击保存草稿
     await installSaveNetworkHook(editSession);
@@ -1488,7 +1504,6 @@ export async function processSingleArticle(
         title: string;
         imageUrls: string[];
         allImagesLoaded: boolean;
-        videoCount: number;
       }>(reopenSession, `
         (function() {
           const a = document.querySelector('#author');
@@ -1496,16 +1511,15 @@ export async function processSingleArticle(
           const editor = document.querySelector(${JSON.stringify(BODY_EDITOR_SELECTOR)});
           const imgs = editor ? Array.from(editor.querySelectorAll('img:not(.ProseMirror-separator)')) : [];
           const loaded = imgs.every(img => img.complete && img.naturalWidth > 0);
-          const videoCount = editor ? editor.querySelectorAll('video,iframe,mpvideo,[class*=video_iframe],[class*=mpvideo]').length : 0;
           return {
             author: a ? (a.value || '').trim() : '',
             title: t ? (t.value || '').trim() : '',
             imageUrls: imgs.map(img => img.src),
-            allImagesLoaded: loaded,
-            videoCount
+            allImagesLoaded: loaded
           };
         })()
       `);
+      const reopenVideos = await evaluatePage<VideoPageSnapshot>(reopenSession, buildVideoSnapshotExpression());
 
       const h1Strict = inspection.titleH1.exists &&
         inspection.titleH1.count === 1 &&
@@ -1526,8 +1540,9 @@ export async function processSingleArticle(
 
       const authorStrict = reloadedFeatures.author === targetAuthor;
       const titleStrict = reloadedFeatures.title === finalOuterTitle;
-      const expectedVideos = renderResult?.videos?.length ?? 0;
-      const videosOk = expectedVideos === 0 || reloadedFeatures.videoCount >= expectedVideos;
+      const expectedVideos = isRepairMode ? initialVideos.count : (renderResult?.videos?.length ?? 0);
+      const videoVerify = verifyVideoPreservation(expectedVideos, beforeSaveVideos, reopenVideos);
+      const videosOk = videoVerify.ok;
 
       const afterSaveContent = await evaluatePage<{ text: string; images: string[] }>(reopenSession, contentSnapshotExpression);
       const textPreserved = beforeSaveContent.text === afterSaveContent.text;
@@ -1566,7 +1581,7 @@ export async function processSingleArticle(
   - 作者实际填写锐多宝: ${authorStrict}
   - 外部标题严格保持:   ${titleStrict}
   - 正文图片集合无损:   ${imagesNotLost} (重开图片数: ${reloadedFeatures.imageUrls.length}, 全部已加载: ${reloadedFeatures.allImagesLoaded})
-  - 视频插入保留:       ${videosOk} (期望 ${expectedVideos}, 重开检测 ${reloadedFeatures.videoCount})
+  - 视频插入保留与位置: ${videosOk} (期望 ${expectedVideos}, 保存前 ${beforeSaveVideos.count}, 重开检测 ${reopenVideos.count}${videoVerify.reason ? `, reason=${videoVerify.reason}` : ''})
   -> 综合复验判定: ${isAllVerified ? 'PASSED (全部达标)' : 'FAILED (部分未达标)'}`);
 
       if (!isAllVerified && !options.dryRun) {
@@ -1577,9 +1592,10 @@ export async function processSingleArticle(
             id: item.id,
             appmsgid: savedAppmsgid,
             outerTitle: finalOuterTitle,
-            checks: { h1Strict, cardStrict, coverStrict, authorStrict, titleStrict, imagesNotLost, contentPreserved, noEmptyParagraphs, noUnexpectedIndent },
+            checks: { h1Strict, cardStrict, coverStrict, authorStrict, titleStrict, videosOk, imagesNotLost, contentPreserved, noEmptyParagraphs, noUnexpectedIndent },
             layout: { emptyParagraphCount: reopenLayout.emptyParagraphCount, indentedParagraphCount: reopenLayout.indentedParagraphCount },
             images: { count: reloadedFeatures.imageUrls.length, allLoaded: reloadedFeatures.allImagesLoaded, verify: imgVerify },
+            videos: { expected: expectedVideos, before: beforeSaveVideos, after: reopenVideos, verify: videoVerify },
           }, null, 2));
         } catch {}
       }
