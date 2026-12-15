@@ -1,0 +1,214 @@
+/**
+ * magazine — 玫瑰杂志主题
+ * 原创主题；版式思路参考 doocs/md（WTFPL，https://github.com/doocs/md）公开主题。
+ * 采用玫瑰配色、居中衬线标题与书版表格，所有样式均为微信可内联的普通 CSS。
+ */
+
+section,
+container {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, "Times New Roman", serif;
+  font-size: 16px;
+  line-height: 1.92;
+  color: #262626;
+  letter-spacing: 0.04em;
+  text-align: left;
+  background: #fdfcf8;
+}
+
+h1 {
+  margin: 1.5em 0 1em;
+  padding: 0.45em 0;
+  color: #1c1917;
+  border-top: 1px solid #be185d;
+  border-bottom: 1px solid #be185d;
+  font-size: 1.42em;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+  letter-spacing: 0.08em;
+}
+
+h2 {
+  margin: 2.2em 0 1em;
+  padding: 0 0 0.35em;
+  color: #9d174d;
+  border-bottom: 2px solid #fbcfe8;
+  font-size: 1.22em;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+  letter-spacing: 0.12em;
+}
+
+h3 {
+  margin: 1.8em 0 0.8em;
+  padding-left: 0.65em;
+  color: #be185d;
+  border-left: 3px solid #f472b6;
+  font-size: 1.09em;
+  font-weight: 700;
+  line-height: 1.55;
+  letter-spacing: 0.05em;
+}
+
+h4 {
+  margin: 1.5em 0 0.6em;
+  padding-bottom: 0.15em;
+  color: #9d174d;
+  border-bottom: 1px dotted #fbcfe8;
+  font-size: 1.02em;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+}
+
+h5,
+h6 {
+  margin: 1.2em 0 0.5em;
+  color: #9d174d;
+  font-size: 0.98em;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+}
+
+p {
+  margin: 1.35em 0;
+  color: #333333;
+  font-size: 16px;
+  line-height: 1.95;
+  letter-spacing: 0.04em;
+  text-align: justify;
+}
+
+blockquote {
+  margin: 1.7em 0;
+  padding: 1em 1.3em;
+  color: #5b2b3d;
+  background: #fff7fa;
+  border: 1px solid #fbcfe8;
+  border-left: 4px double #be185d;
+  border-radius: 0;
+  font-style: normal;
+}
+
+blockquote p {
+  margin: 0;
+  color: #5b2b3d;
+  font-size: 15px;
+  line-height: 1.85;
+  letter-spacing: 0.04em;
+}
+
+strong {
+  color: #9d174d;
+  font-weight: 700;
+}
+
+em {
+  color: #831843;
+}
+
+a {
+  color: #be185d;
+  text-decoration: none;
+  border-bottom: 1px solid #f472b6;
+}
+
+code,
+.codespan {
+  padding: 0.12em 0.35em;
+  color: #9d174d;
+  background: #fff1f7;
+  border: 1px solid #fbcfe8;
+  border-radius: 2px;
+  font-family: Menlo, Consolas, Monaco, monospace;
+  font-size: 0.9em;
+}
+
+pre.code__pre,
+.hljs.code__pre {
+  margin: 1.4em 0;
+  color: #262626;
+  background: #fffafa;
+  border: none;
+  border-top: 2px solid #be185d;
+  border-bottom: 2px solid #be185d;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+pre.code__pre > code,
+.hljs.code__pre > code {
+  color: inherit;
+  background: transparent;
+  font-family: Menlo, Consolas, Monaco, monospace;
+}
+
+ul,
+ol {
+  margin: 1em 0;
+  color: #333333;
+}
+
+li {
+  margin: 0.35em 0;
+  color: #333333;
+  line-height: 1.85;
+  letter-spacing: 0.04em;
+}
+
+figure {
+  margin: 1.6em 0;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  margin: 0.8em auto;
+  border: 4px double #fbcfe8;
+  border-radius: 0;
+}
+
+figcaption,
+.figcaption {
+  margin-top: 0.4em;
+  color: #9d174d;
+  font-size: 0.82em;
+  line-height: 1.6;
+  text-align: center;
+  letter-spacing: 0.06em;
+}
+
+table {
+  width: 100%;
+  margin: 1.4em 0;
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+
+th {
+  padding: 0.55em 0.4em;
+  color: #9d174d;
+  background: transparent;
+  border: none;
+  border-top: 2px solid #be185d;
+  border-bottom: 1px solid #be185d;
+  font-weight: 600;
+  text-align: left;
+  letter-spacing: 0.05em;
+}
+
+td {
+  padding: 0.55em 0.4em;
+  color: #333333;
+  border: none;
+  border-bottom: 1px solid #f7d7e5;
+}
+
+hr {
+  width: 40%;
+  margin: 2em auto;
+  border: none;
+  border-top: 1px solid #fbcfe8;
+}

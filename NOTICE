@@ -10,6 +10,7 @@
 - **许可证**: MIT License
 - **依赖说明**: 本项目通过 `package.json` 引入了 `baoyu-chrome-cdp` 与 `baoyu-md` 等官方发布的 npm 模块，用于基础 Chrome DevTools Protocol 交互与 Markdown 转微信富文本 HTML 基础解析。
 - **关于 doocs/md 的关系说明**: `baoyu-md` 内部包含从 `doocs/md` (WTFPL License, Copyright (C) 2025 Doocs) 适配的排版主题与样式代码。该关系为上游依赖包内部之衍生关系，非本项目直接复制代码。本项目对此予以明确标注与致谢。
+- **本地主题说明**: 本仓库 `themes/*.css` 的 10 个新增主题为独立编写，版式思路参考 [doocs/md](https://github.com/doocs/md)（WTFPL License）公开内置主题；未复制 GPL 或其他 copyleft 项目的代码或样式文件。
 
 ---
 

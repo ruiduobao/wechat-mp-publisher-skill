@@ -8,6 +8,9 @@
   },
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/install-themes.mjs",
+    "themes:install": "node scripts/install-themes.mjs",
+    "themes:check": "node scripts/install-themes.mjs --check",
     "start": "node bin/launch-publisher.mjs",
     "launch": "node bin/launch-publisher.mjs",
     "batch": "node bin/launch-publisher.mjs",

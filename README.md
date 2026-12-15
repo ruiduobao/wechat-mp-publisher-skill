@@ -1,129 +1,246 @@
 # WeChat MP Publisher Skill
 
-把 GitHub 仓库链接交给你的 AI Agent，它就能把本地 Markdown 推文核查、排版并安全保存到微信公众号草稿箱——**只存草稿，不发表**。
-
-<p>
+<p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Node-%3E%3D20-green.svg" alt="Node" />
   <img src="https://img.shields.io/badge/Bun-%3E%3D1.4-orange.svg" alt="Bun" />
+  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6.svg" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Protocol-Chrome%20CDP-red.svg" alt="Chrome CDP" />
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome" /></a>
 </p>
 
-> 面向 **ZCode / Claude Code / Codex** 等 Agent 的开源技能：无需企业认证、无需 AppID/AppSecret、无需公网 IP 白名单，直接复用本机专用浏览器的公众号登录态。
+一个面向 **个人自媒体创作者、科研团队及 AI Agent（ZCode / Claude Code / Codex）** 的开源微信公众号 Markdown 排版与草稿箱自动录入技能。
+
+通过 **Chrome/Edge DevTools Protocol (CDP)** 原生驱动本地浏览器登录态：**无需企业认证、无需配置公众号 AppID/AppSecret、无需公网服务器 IP 白名单**，自动完成从本地 Markdown 到微信公众号草稿箱的全流程写入与保存后物理重开复验。
+
+> **安全边界**：本工具**仅保存草稿（Drafts Only）**，绝不代替用户执行发表、群发或通知关注者。所有文章原文、草稿状态、Cookies 与测试截图均与源码物理隔离，不进入公开仓库。
 
 ---
 
-## 它能做什么
+## 核心特性
 
-- **增量拉取**：从你的私有 GitHub 推文仓库拉取 Markdown 与配图到本机只读镜像，记录提交、命中/下载/移除数量并审计命名问题。
-- **核查真伪**：自动检查论文题目、DOI（Crossref / doi.org 标题比对）、arXiv、原文链接、本地图片与占位符；`WARN` / `FAIL` 逐篇跟进官网二次核验。
-- **检查登录态**：`--keepalive` 在专用浏览器 Profile 中探测官方后台首页，返回 `healthy` / `needs-qr` / `unknown`，不读取也不输出 Cookie。
-- **微信公众号排版**：完整的 Markdown 转公众号 HTML，零缩进、零异常空行，正文首位保留唯一完整 `<h1>`，列表外题可用 ≤15 字短标题覆写。
-- **图片与视频插入**：图片经 CDP 直传微信素材并做 32×32 RGBA 像素顺位校验；本地 `mp4/mov/m4v` 视频走编辑器原生上传流程插入，并在重开后核对保留。
-- **只存草稿**：所有写入止于保存草稿，绝不点击发表、群发或通知关注者，也不擅自删除历史草稿。
-- **8 项独立重开复验**：保存拿到 `appmsgid` 后，另开独立标签页物理重开同一草稿，逐项核对正文文字与图片顺序、零空行/无异常缩进、首位唯一 H1、文末原生名片、封面、作者、外部标题、正文图片集合无损；含视频的稿件追加视频保留检查。
-- **单篇自动同步**：`公众号/单篇` 目录中的未导入稿件按目录时间顺序当轮自动导入并发布，不再逐篇等待人工确认（源镜像保持只读）。
-- **隔离与待决清晰可查**：同论文改写稿触发身份判重暂扣；非普通长文/图片轮播与已定时草稿保留原 ID；同一 `articleId + appmsgid` 两次无法打开（`320003`）进入隔离台账；失败明细写入 `last-verification-failure.json`，暂扣与隔离附数量和最久天数，超过 3 天升级提醒。
+- **双层标题架构**：列表外显标题支持 ≤15 字语义短标题覆写（`--titles` / `bun run titles`），避免移动端被截断；正文首位始终保留完整学术/长文 `<h1>` 原标题，不截断、不重复。
+- **原生 HTML 复制粘贴与选区防抖**：在任务自有临时标签准备排版 HTML 并原生触发复制粘贴，轮询等待新正文真正替换旧正文；逐张通过带选区抖动重试的 `Input.insertText` 替换占位符，严禁直接修改正文 DOM 假冒模型更新。
+- **高清原图 CDP 直传与像素顺位校验**：自动转换大于 1MB 或非标准格式（如 WebP）图片，直接调用 `DOM.setFileInputFiles` 上传为微信官方 CDN 素材；保存重开后优先核对合法 qpic 域名 `/0`、`/640` 尺寸归一化，若微信去重或重签名改变 URL 路径，自动以 **32×32 RGBA 内存像素交叉 MAE** 检验内容与顺序无误。
+- **封面与原生名片**。支持从正文选封面或使用独立封面，正文可以零图。启用名片时，插入并验证文末微信原生 `<mp-common-profile>`。
+- **保存后独立重开复验**。保存取得 `appmsgid` 后先保全为 `saved-unverified`，再用独立新标签打开同一草稿。核对正文、布局、图片、首位唯一 H1、作者、外题、封面及启用的名片。完整写入通过复验后才推进已应用指纹。
+- **正文写入前核查**。通过 `--check --verify` 预检候选，检查提取的 DOI、arXiv 编号、原文链接及本地结构和配图。正式正文写入默认暂扣 `WARN` 与 `FAIL`。官方来源二次核验及单篇在线例外见[操作手册](references/operations.md#核查与二次核验)。
+- **高效本地批量同步**：正文粘贴与多图压缩预处理**并行重叠**执行，已知图片轮播草稿（`unsupported-message-type`）自动持久化记忆跳过，避免每次全量同步反复超时；配合 `--search`、`--latest` 与 `bun run titles` 一键完成日常同步。
 
 ---
 
-## 把仓库链接交给 Agent：可直接复制的安装/启动提示词
+## 新用户 5 分钟快速上手
 
-将下面整段复制给你的 Agent，把 `<仓库 URL>` 换成实际仓库地址（私有部署时可同时替换私有内容仓库与本地路径）：
+本轮完整现场实测环境为 **Windows + Edge + Node.js ≥ 20 + Bun ≥ 1.4**（macOS/Linux 需保证已安装 Chrome/Edge 并自行适配测试）。
 
-```text
-请把 <仓库 URL> 克隆到本机固定目录（例如 ~/wechat-mp-publisher-skill），并把它安装为你的 Agent 技能（用户技能目录使用符号链接，不要复制代码副本）。
-然后阅读仓库根目录的 SKILL.md、AGENTS.md 和 references/ 下的操作手册，严格按其中的统一启动器执行。
+### 第 1 步：准备运行环境
 
-环境与配置：
-1. 检查 Node.js ≥ 20、Bun ≥ 1.4、本机 Edge 或 Chrome。
-2. 运行 bun install --frozen-lockfile。
-3. 从 .env.example 复制出 .env，按配置说明填入我的源目录、私有状态目录、作者与名片账号；如使用私有 GitHub 推文仓库，再配置 GITHUB_SYNC_* 变量。任何 token、Cookie、私有正文和状态都不要写入仓库或提交到 Git。
-4. 运行 node bin/launch-publisher.mjs --help 核对可用参数。
+1. 安装 [Node.js](https://nodejs.org/)（≥ 20）
+2. 安装 [Bun](https://bun.sh/)（≥ 1.4）：
+   - Windows PowerShell：`powershell -c "irm bun.sh/install.ps1 | iex"`
+   - macOS / Linux：`curl -fsSL https://bun.sh/install | bash`
+3. 确保本机已安装 **Microsoft Edge** 或 **Google Chrome**。
 
-硬性边界：
-- 只保存微信公众号草稿（Drafts Only）。绝对不要发表、群发、通知关注者或删除历史草稿。
-- 所有正式操作只走 node bin/launch-publisher.mjs，不要另写旁路脚本。
-- 源目录只读；状态、缓存、封面、日志、截图只放私有目录。
-- 正式写入前先完成核查（--check --verify），遇到 WARN/FAIL 逐篇官网核实；无法核实的稿件暂扣。
-- 首次需要扫码时，只在我的专用浏览器 Profile 中由我人工扫码，不要截图或输出登录凭据。
-- 保存后必须等待独立重开复验结果，未通过不得声称成功。
-
-先运行只读预检，向我汇报当前状态与待办，再按我的指令同步。
-```
-
-**首次启动建议按顺序运行**（Agent 会代你执行）：
+### 第 2 步：克隆仓库与安装依赖
 
 ```bash
-node scripts/sync-from-github.mjs                  # 如配置了私有源；拉取失败即停
-node bin/launch-publisher.mjs --check --verify      # 只读预检 + 内容核查
-node bin/launch-publisher.mjs --keepalive           # 需要写入时先确认登录态
-node bin/launch-publisher.mjs --titles ./private-data/titles-override.json
+git clone https://github.com/ruiduobao/wechat-mp-publisher-skill.git
+cd wechat-mp-publisher-skill
+bun install
 ```
 
-首次真实写入会以独立脱管进程启动带调试端口的专用浏览器（隔离 Profile，不影响日常浏览器）。如探测到需要登录，请在专用窗口人工扫码后重跑；会话期限由微信平台控制。
+验证离线环境（类型检查 + 单元测试）：
+
+```bash
+bun run typecheck
+bun run test
+```
+
+### 第 3 步：创建个人 `.env` 配置（无需改动源码）
+
+复制仓库根目录的配置模板 [`.env.example`](.env.example) 为 `.env`：
+
+```bash
+cp .env.example .env
+```
+
+打开 `.env`，按你的实际需求修改这几项即可：
+
+```dotenv
+# 1. 你的 Markdown 推文存放目录（目录内按 YYYYMMDD_HHMM 批次子文件夹存放 01_xxx.md）
+WECHAT_LOCAL_ROOT=./my-articles
+WECHAT_MUSE_ROOT=./my-external-articles
+
+# 2. 状态库、锁、缓存与短标题映射保存位置（放在源码仓库外的私有目录或被 gitignore 的目录）
+WECHAT_HISTORY_FILE=./private-data/wechat-draft-history.json
+WECHAT_BASELINE_FILE=./private-data/wechat-legacy-baseline.json
+WECHAT_LOCK_FILE=./private-data/wechat-publisher.lock
+WECHAT_STATE_CACHE_DIR=./private-data/cache
+WECHAT_TITLES_FILE=./private-data/titles-override.json
+WECHAT_COVER_OVERRIDES_FILE=./private-data/cover-overrides.json
+
+# 3. 配置作者和原生名片账号
+WECHAT_AUTHOR=你的作者名
+WECHAT_SKIP_PROFILE_CARD=0
+WECHAT_PROFILE_NAME=你的公众号名称
+WECHAT_PROFILE_DATA_ID=你的公众号名片data-id
+```
+
+> 准备一篇测试文章：在 `./my-articles/20261113_1200/` 下放一个 `01_测试文章.md`（开头写 `# 完整原标题`，正文带 1 张本地图片 `./fig1.png` 以便自动选作封面）。
+> 仅在全新账号与隔离测试路径已确认时，可把 `WECHAT_BASELINE_FILE` 配置的文件初始化为 `[]`，以便把测试文章作为新稿处理。基线缺失时，首次扫描会把现有文章列为待核对。已有账号须保留既有基线和映射。
+
+### 第 4 步：只读预检与设置短标题
+
+```bash
+# 1. 预检并核查候选（不写草稿状态、不启浏览器）
+node bin/launch-publisher.mjs --check --verify
+
+# 2. 按关键词检索或查看最新一篇
+node bin/launch-publisher.mjs --check --latest
+
+# 3. 为长标题文章设置 ≤15 字的列表短标题（自动检查字数并安全合并到 titles-override.json）
+bun run titles "local:20261113_1200:01=我的测试短标题"
+```
+
+### 第 5 步：首次扫码登录并推送到草稿箱
+
+```bash
+# 运行单篇发布或批量同步（正式写入前自动执行 tsc --noEmit）
+node bin/launch-publisher.mjs --latest 1 --titles ./private-data/titles-override.json
+```
+
+- 引擎会自动以独立脱管进程启动带调试端口的专用浏览器（使用隔离的 Profile，**不会关闭或影响你的日常浏览器**）。
+- 若真实导航确认需要登录，请在专用浏览器中用微信人工扫码，随后重新运行。会话有效期由平台控制。
+- 查看逐篇保存与独立重开结果，确认草稿 ID 和验收是否通过。
 
 ---
 
-## 常用一句话指令
+## 常用命令行速查
 
-把仓库链接按上面的提示词交给 Agent 后，日常只需要说：
+所有正式入口统一通过 `bin/launch-publisher.mjs`（正式写入前自动运行 TypeScript 检查）：
 
-| 你对 Agent 说 | 它会做什么 |
+```bash
+# 拉取后核查发布候选，使用修正映射
+node bin/launch-publisher.mjs --check --verify
+
+# 单独核查原始源文
+bun run verify --latest 3
+
+# 只读演练与定位
+node bin/launch-publisher.mjs --check --search "关键词"       # 按 ID/文件名/标题/正文搜索（含已跳过项）
+node bin/launch-publisher.mjs --check --latest 3              # 查看最新 3 篇状态
+
+# 短标题管理（<= 15 Unicode 字符，自动合并写盘）
+bun run titles "<articleId>=<≤15字短标题>"
+bun run titles --list
+
+# 正式写入草稿箱（仅保存草稿）
+node bin/launch-publisher.mjs --id <articleId> --title-override "短标题"   # 单篇智能处理（新建/更新/跳过）
+node bin/launch-publisher.mjs --repair --id <articleId>                    # 仅原地修补 H1/作者/封面/名片
+node bin/launch-publisher.mjs --refresh-content --id <articleId>           # 在原草稿上按源文重建完整正文与图片
+node bin/launch-publisher.mjs --titles "<path/to/titles-override.json>"    # 批量同步就绪文章
+
+# 专用 Profile 的官方后台首页探测，结论仅覆盖首页路径
+# 输出 keepalive-status=healthy|needs-qr|unknown，对应退出码 0/3/4
+node bin/launch-publisher.mjs --keepalive
+
+# 查看完整 CLI 参数
+node bin/launch-publisher.mjs --help
+```
+
+---
+
+## 排版主题
+
+除 `baoyu-md` 自带的 `default`、`grace`、`simple`、`modern` 外，本仓库在 [`themes/`](themes/) 内置 10 个独立编写的微信排版主题（所有样式均为普通 CSS，由 `baoyu-md` 在渲染时内联到元素，不依赖 `<style>` 标签或外部资源）：
+
+| 主题名 | 风格 | 主要特征 |
+|---|---|---|
+| `ocean` | 海蓝清爽 | 胶囊形 H1、蓝底左栏 H2、淡蓝细边框 |
+| `vermilion` | 朱砂 editorial | 衬线正文、双线居中 H1、朱红实底 H2 |
+| `jade` | 青玉轻量 | 青绿圆角标签、H3 胶囊标题、淡绿描边 |
+| `amber` | 琥珀暖阳 | 暖黄胶囊 H1、琥珀左栏 H2、橙色表头 |
+| `violet` | 紫罗兰柔光 | 居中胶囊 H2、双线 H3、大圆角引用 |
+| `cyan` | 青蓝科技 | 左竖线 H1、上下细线 H2、虚线引用 |
+| `olive` | 橄榄自然 | 衬线正文、双线居中 H1、右侧圆角 H2 |
+| `ink` | 水墨报刊 | 黑白双线标题、墨色表头、方角图片 |
+| `card` | 卡片现代 | 浅灰底卡片容器、靛蓝顶边 H2、柔和阴影 |
+| `magazine` | 玫瑰杂志 | 衬线正文、居中玫瑰 H2、书版三线表 |
+
+使用方式：
+
+```bash
+# 安装依赖时自动同步（postinstall），也可显式执行或校验
+bun run themes:install
+bun run themes:check
+
+# 渲染时通过 --theme 指定任意新主题
+bun run scripts/md-to-wechat.ts article.md --theme ocean
+
+# 发布草稿时同样可指定主题（透传到正文渲染）
+node bin/launch-publisher.mjs --id <articleId> --theme ocean
+node bin/launch-publisher.mjs --refresh-content --id <articleId> --theme ink
+```
+
+`scripts/install-themes.mjs` 只把 `themes/*.css` 复制到 `node_modules/baoyu-md/dist/themes/`（`baoyu-md` 运行时实际加载目录，不写其 `src/themes`），并校验 10 个主题齐全、无 `@import`/`url(...)` 外部资源且目标文件与源文件一致。离线测试：
+
+```bash
+bun test scripts/md-to-wechat-themes.test.ts
+```
+
+主题版式思路参考了开源项目 [doocs/md](https://github.com/doocs/md)（WTFPL License）的公开内置主题；本仓库 10 个主题的配色与组合均为独立编写，未复制 GPL 或其他 copyleft 项目代码。
+
+---
+
+## 作为 AI Agent Skill 安装（ZCode / Claude Code）
+
+本仓库根目录自带完整规范的 [`SKILL.md`](SKILL.md) 与 `references/` 手册，可直接安装为通用 Agent 技能：
+
+1. 将仓库克隆到本机固定目录（例如 `~/wechat-mp-publisher-skill`）；
+2. 在你的用户技能目录建立符号链接到该仓库（不要复制代码副本，确保后续 `git pull` 即刻生效）：
+   - **Windows (PowerShell / CMD 管理员或开发者模式)**：
+     `New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.agents\skills\wechat-mp-publisher" -Target "<仓库绝对路径>"`
+   - **macOS / Linux**：
+     `ln -s /path/to/wechat-mp-publisher-skill ~/.agents/skills/wechat-mp-publisher`
+3. 之后只需对 Agent 说：“更新公众号草稿”、“把某某文章更新到公众号”或“拉取最新推文存草稿”，Agent 即可按照 `SKILL.md` 规范自动完成检索、提炼短标题、推送与重开复验。
+
+---
+
+## 项目目录架构
+
+| 文件 / 目录 | 说明 |
 |---|---|
-| “拉取最新推文，核查后把就绪的存到公众号草稿箱” | 增量拉取 → `--check --verify` → 探测登录态 → 保存草稿 → 独立重开复验 |
-| “查一下本地有没有关于「关键词」的稿，最新一篇是什么状态” | `--check --search "关键词"` / `--check --latest`，只读定位 |
-| “只检查一下公众号登录态” | `--keepalive`，返回 `healthy` / `needs-qr` / `unknown` |
-| “这篇文章标题太长，给我起个 15 字内的短标题并更新草稿” | `bun run titles` 合并映射 → 单篇保存/更新 |
-| “X 这篇更新没成功，看一下为什么” | 查 `--check --id`、重开复验与 `last-verification-failure.json`，按原因处理或暂扣 |
-| “把旧草稿的作者/封面/名片修一下，不要新建” | `--repair --id <articleId>` 原地修补 |
-| “用最新源文重建这篇原草稿的正文和图片” | `--refresh-content --id <articleId>`，保存回同一微信 ID |
-| “写一篇/改一篇本地文章，检查后存草稿” | 先核查 `--check --verify`，再单篇 `--id` 保存并复验 |
-
-更多参数以 `node bin/launch-publisher.mjs --help` 为准；`articleId` 形如 `muse:YYYYMMDD_HHMM:01`，`appmsgid` 为微信草稿数字 ID。
-
----
-
-## 真实生产截图
-
-以下图片由真实生产命令日志文字渲染（仅脱敏 ID、账号、token 与私有链接，未启动浏览器截图）：
-
-### 1. 增量同步输出
-
-![增量同步输出](docs/images/sync-output.png)
-
-### 2. 推文/论文核查输出
-
-![核查输出](docs/images/verify-output.png)
-
-### 3. 独立重开复验 8 项
-
-![独立重开复验 8 项](docs/images/reopen-8-checks.png)
+| [`SKILL.md`](SKILL.md) / [`AGENTS.md`](AGENTS.md) | AI Agent 技能定义、执行规范与验收标准 |
+| [`bin/launch-publisher.mjs`](bin/launch-publisher.mjs) | 统一启动器（自动加载 `.env`、`--check` 映射、正式写入前执行 TypeScript 检查） |
+| [`scripts/batch-fast-wechat.ts`](scripts/batch-fast-wechat.ts) | 单窗口多标签批处理引擎、原生复制粘贴调度、保存与独立重开复验 |
+| [`scripts/draft-state.ts`](scripts/draft-state.ts) | 双源扫描、SHA-256 指纹、原子状态合并、进程互斥锁与候选 ID 防重 |
+| [`scripts/article-content.ts`](scripts/article-content.ts) | Markdown 渲染、原生选区重试、逐图直传与 32×32 像素顺位校验 |
+| [`scripts/md-to-wechat.ts`](scripts/md-to-wechat.ts) | Markdown 转微信 HTML 入口，`--theme` 支持内置与 10 个本地主题 |
+| [`scripts/install-themes.mjs`](scripts/install-themes.mjs) | 将 `themes/*.css` 安装到 `baoyu-md/dist/themes` 并做完整性/离线校验 |
+| [`themes/`](themes/) | 10 个本地微信排版主题 CSS（独立编写，版式思路参考 doocs/md WTFPL） |
+| [`scripts/editor-input.ts`](scripts/editor-input.ts) | 任务自有空白标签原生 HTML 复制粘贴与新正文替代轮询 |
+| [`scripts/editor-mode.ts`](scripts/editor-mode.ts) | 普通长文可见性/可编辑性守卫，拦截图片轮播消息隐藏镜像 |
+| [`scripts/editor-features.ts`](scripts/editor-features.ts) | 完整原题 H1、2.35:1 封面裁剪选择、原生 `mp-common-profile` 名片与巡检 |
+| [`scripts/verify-article.ts`](scripts/verify-article.ts) | 推文真实性、论文标题、DOI/arXiv/原文链接与图片核查（`bun run verify`） |
+| [`scripts/set-titles.ts`](scripts/set-titles.ts) | 15 字短标题校验与安全合并工具（`bun run titles`） |
+| [`scripts/sync-from-github.mjs`](scripts/sync-from-github.mjs) | GitHub 私有推文仓库的增量镜像。本机路径见[配置](references/configuration.md) |
+| [`scripts/private-json.mjs`](scripts/private-json.mjs) | 校验并原子保存私有内容修正 |
+| [`scripts/verify-doi-official.mjs`](scripts/verify-doi-official.mjs) | 检查 Crossref 元数据、doi.org 响应及标题相似度 |
+| [`scripts/keepalive-report.mjs`](scripts/keepalive-report.mjs) | 读取私有首页探测时间线 |
+| [`scripts/session-expiry.mjs`](scripts/session-expiry.mjs) | 只读诊断本地 Cookie 到期时间，不输出 Cookie 值 |
+| [`.env.example`](.env.example) | 环境变量配置模板（复制为 `.env` 即可快速定制你的账号与目录） |
+| [`references/`](references/operations.md) | 详细操作手册、故障排查、配置说明、独立测试矩阵与验证记录；事故根因见 [`lessons-learned.md`](references/lessons-learned.md) |
+| [`NOTICE`](NOTICE) / [`LICENSE`](LICENSE) | MIT 开源协议及上游归属声明 |
 
 ---
 
-## 安全边界
+## 安全边界与注意事项
 
-- **只存草稿**：仅点击保存草稿；绝不发表、群发、通知关注者，也不擅自删除历史草稿。
-- **会话与登录**：登录态和会话期限由微信平台控制；探测到登录页时只在专用浏览器 Profile 中由用户人工扫码，不输出 Cookie、token 或登录 URL。
-- **数据隔离**：源目录对发布器只读；草稿历史、锁、缓存、封面、标题映射、日志与失败明细全部留在仓库外或已忽略的私有目录。私有正文、截图和凭据不进入公开仓库。
-- **内容核查**：正式写入前默认执行论文/DOI/arXiv/链接/图片核查，`WARN` 与 `FAIL` 默认拦截；无法核实的稿件暂扣而非猜测放行。
-- **特殊草稿不动**：非普通长文、图片轮播、已定时发表（`320005`）和反复无法打开的草稿（`320003`）保留原 ID 并进入待决/隔离记录，不另建替代稿。
-- **专用浏览器**：只操作任务自有 Profile 和标签页，不关闭用户日常浏览器或其他标签页。
+- 会话期限由平台控制。报告 Cookie 到期时间时记录观测时点；需要扫码时仅在专用 Profile 人工完成。
+- 草稿箱操作止于保存，禁止发表、群发或通知关注者。
+- 私有资料放在仓库外或已确认被忽略的目录。提交前检查暂存区，避免包含私有正文、状态、截图或凭据。
 
 ---
-
-## 技术细节
-
-基于 Node.js ≥ 20 + Bun ≥ 1.4 的 TypeScript 引擎，通过 Chrome/Edge DevTools Protocol 驱动隔离 Profile 的专用浏览器，使用原生复制粘贴、逐图直传、占位符原生替换、进程锁与 SHA-256 指纹状态机完成「核查 → 排版 → 保存草稿 → 独立重开复验」。
-
-详细手册见：
-
-- [日常操作手册](references/operations.md) · [配置说明](references/configuration.md) · [定时巡检提示词](references/cron-scheduling-prompt.md)
-- [编辑器可靠性](references/editor-reliability.md) · [标题与间距规则](references/title-and-spacing-rules.md) · [架构说明](references/architecture.md)
-- [独立测试与验收](references/testing.md) · [故障排查](references/troubleshooting.md) · [事故复盘](references/lessons-learned.md) · [交接说明](references/handoff-prompt.md)
-- 技能定义：[SKILL.md](SKILL.md) · 仓库规范：[AGENTS.md](AGENTS.md) · 配置模板：[.env.example](.env.example)
 
 ## 开源许可与致谢
 

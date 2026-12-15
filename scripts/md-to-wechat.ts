@@ -120,7 +120,8 @@ Usage:
 
 Options:
   --title <title>     Override title
-  --theme <name>      Theme name (default, grace, simple, modern)
+  --theme <name>      Theme name (default, grace, simple, modern, ocean, vermilion,
+                      jade, amber, violet, cyan, olive, ink, card, magazine)
   --color <name|hex>  Primary color (blue, green, vermilion, etc. or hex)
   --no-cite           Disable bottom citations for ordinary external links
   --help              Show this help

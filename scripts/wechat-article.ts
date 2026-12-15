@@ -1120,7 +1120,8 @@ Options:
   --content <text>   Article content (use with --image)
   --html <path>      HTML file to paste (alternative to --content)
   --markdown <path>  Markdown file to convert and post (recommended)
-  --theme <name>     Theme for markdown (default, grace, simple, modern)
+  --theme <name>     Theme for markdown (default, grace, simple, modern, ocean, vermilion,
+                     jade, amber, violet, cyan, olive, ink, card, magazine)
   --color <name|hex> Primary color (blue, green, vermilion, etc. or hex)
   --no-cite          Disable bottom citations for ordinary external links in markdown mode
   --author <name>    Author name
