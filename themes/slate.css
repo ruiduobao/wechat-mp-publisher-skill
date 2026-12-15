@@ -1,0 +1,8 @@
+/** 石板主题（锐多宝自媒体，原创样式） */
+h1{background:#eef1f5;border-radius:8px;padding:10px 14px;color:#2b3a4a;}
+h2{border-left:5px solid #5b7086;padding-left:10px;color:#2b3a4a;}
+h3{color:#4a5f75;}
+blockquote{border-left:4px solid #9fb0c2;background:#f5f7fa;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

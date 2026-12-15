@@ -1,0 +1,8 @@
+/** 水墨主题（锐多宝自媒体，原创样式） */
+h1{border-bottom:3px double #2f2f2f;}
+h2{border-left:6px solid #2f2f2f;padding-left:12px;}
+h3{border-bottom:1px solid #bbb;}
+blockquote{border-left:4px solid #999;background:#f7f7f7;color:#444;padding:8px 12px;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

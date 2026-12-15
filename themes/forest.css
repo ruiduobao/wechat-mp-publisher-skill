@@ -1,0 +1,8 @@
+/** 森林主题（锐多宝自媒体，原创样式） */
+h1{background:#e8f3e8;border-radius:10px;padding:10px 14px;color:#1e5b2e;}
+h2{border-bottom:3px solid #3f8f52;color:#1e5b2e;}
+h3{color:#2f6f3f;}
+blockquote{border-left:4px solid #7fbf8f;background:#f2faf3;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

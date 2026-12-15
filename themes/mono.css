@@ -1,0 +1,8 @@
+/** 极简黑白主题（锐多宝自媒体，原创样式） */
+h1{font-weight:700;letter-spacing:2px;border-bottom:1px solid #000;}
+h2{border-bottom:1px solid #000;}
+h3{border-left:3px solid #000;padding-left:10px;}
+blockquote{border-left:3px solid #000;color:#333;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

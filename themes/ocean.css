@@ -1,0 +1,8 @@
+/** 海洋主题（锐多宝自媒体，原创样式） */
+h1{background:linear-gradient(90deg,#e6f4ff,#f7fbff);border-left:6px solid #1677c7;padding:10px 14px;color:#0b4a7a;}
+h2{border-bottom:2px solid #55a8e0;color:#0b4a7a;}
+h3{color:#1677c7;}
+blockquote{border-left:4px solid #55a8e0;background:#f2f9ff;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

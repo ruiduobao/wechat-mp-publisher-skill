@@ -1,0 +1,8 @@
+/** 琥珀主题（锐多宝自媒体，原创样式） */
+h1{background:#fff6df;border-bottom:3px solid #c79100;padding:10px 14px;color:#7a5600;}
+h2{border-bottom:2px solid #dfae2f;color:#7a5600;}
+h3{color:#a37700;}
+blockquote{border-left:4px solid #e6c46a;background:#fffaf0;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

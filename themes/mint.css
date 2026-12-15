@@ -1,0 +1,8 @@
+/** 薄荷主题（锐多宝自媒体，原创样式） */
+h1{background:#e9fbf5;border-radius:10px;padding:10px 14px;color:#0f6b52;}
+h2{border-bottom:2px solid #35b28a;color:#0f6b52;}
+h3{color:#1b8a6b;}
+blockquote{border-left:4px solid #7fd8bb;background:#f3fdf9;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

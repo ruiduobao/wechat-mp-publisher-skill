@@ -1,0 +1,8 @@
+/** 钴蓝主题（锐多宝自媒体，原创样式） */
+h1{background:#eef2ff;border-left:6px solid #3a4fd8;padding:10px 14px;color:#222f8a;}
+h2{border-bottom:2px solid #5b6ee8;color:#222f8a;}
+h3{color:#3a4fd8;}
+blockquote{border-left:4px solid #8b98f0;background:#f5f7ff;}
+strong{color:var(--md-primary-color);}
+a{color:var(--md-primary-color);}
+code{background:#f4f4f4;padding:2px 4px;border-radius:4px;}

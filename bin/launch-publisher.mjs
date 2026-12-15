@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envPath = path.join(repoRoot, '.env');
@@ -39,6 +39,14 @@ process.env.no_proxy = process.env.NO_PROXY;
 
 const localBun = path.join(os.homedir(), '.bun', 'bin', process.platform === 'win32' ? 'bun.exe' : 'bun');
 const bunPath = process.env.WECHAT_BUN_PATH || (fs.existsSync(localBun) ? localBun : 'bun');
+// 同步仓库内置主题到 baoyu-md 主题目录（幂等，失败不阻断发布）
+try {
+  const themesScript = path.join(repoRoot, 'scripts', 'install-themes.mjs');
+  if (fs.existsSync(themesScript)) {
+    spawnSync(process.execPath, [themesScript], { cwd: repoRoot, encoding: 'utf-8', timeout: 15_000 });
+  }
+} catch {}
+
 const batchScript = path.join(repoRoot, 'scripts', 'batch-fast-wechat.ts');
 const args = process.argv.slice(2).map(arg => arg === '--check' ? '--dry-run' : arg);
 
