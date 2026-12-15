@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { syncFromGithub } from './sync-from-github.mjs';
+import { loadEnv, syncFromGithub } from './sync-from-github.mjs';
 
 const headSha = 'a'.repeat(40);
 const treeSha = 'b'.repeat(40);
@@ -72,6 +72,21 @@ function snapshot(entries, { sha = headSha, treeResponse, respondToDownload } = 
 function assertNoScratchFiles(dest) {
   assert.deepEqual(fs.readdirSync(dest).filter(name => name.startsWith('.sync-')), [manifestName]);
 }
+
+test('loadEnv strips UTF-8 BOM so GITHUB_SYNC_* on the first line is readable', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'github-env-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const envFile = path.join(root, '.env');
+  fs.writeFileSync(
+    envFile,
+    String.fromCharCode(0xfeff) + 'GITHUB_SYNC_TOKEN=bom-token\nGITHUB_SYNC_REPO=owner/repo\n',
+    'utf8'
+  );
+  const env = { GITHUB_SYNC_REPO: 'existing/repo' };
+  loadEnv(envFile, env);
+  assert.equal(env.GITHUB_SYNC_TOKEN, 'bom-token');
+  assert.equal(env.GITHUB_SYNC_REPO, 'existing/repo');
+});
 
 test('audits each article, preserves expected companions and existing daily and extra filters', async t => {
   const mirror = fixture(t);
@@ -249,4 +264,64 @@ test('rejects unsafe remote paths and an occupied lock without writing files', a
   assert.deepEqual(remote.downloads, []);
   assert.equal(mirror.read('.sync-lock'), 'another sync');
   assert.deepEqual(fs.readdirSync(mirror.dest), ['.sync-lock']);
+});
+
+test('mirrors managed videos in configured directories and skips unsupported or over-200MB videos', async t => {
+  const mirror = fixture(t);
+  const rootVideo = file(`${batch}/demo.mp4`, 'root-video');
+  const upperMov = file(`${batch}/images/clip.MOV`, 'mov-video');
+  const m4v = file(`${batch}/images/clip.m4v`, 'm4v-video');
+  const extraVideo = file('公众号/单篇/单篇视频.mp4', 'extra-video');
+  const unsupported = file(`${batch}/notes.webm`, 'not-supported');
+  const outside = file('其他目录/clip.mp4', 'not-managed');
+  const oversizedPath = `${batch}/images/huge.mp4`;
+  const oversized = {
+    path: oversizedPath,
+    type: 'blob',
+    sha: 'f'.repeat(40),
+    size: 200 * 1024 * 1024 + 1,
+  };
+  const remote = snapshot([
+    file(article), rootVideo, upperMov, m4v, extraVideo, unsupported, outside, oversized,
+  ]);
+  await syncFromGithub({ ...mirror, ...remote });
+
+  assert.deepEqual(remote.downloads, [
+    article, rootVideo.path, upperMov.path, m4v.path, extraVideo.path,
+  ]);
+  for (const entry of [rootVideo, upperMov, m4v, extraVideo]) {
+    assert.deepEqual(fs.readFileSync(mirror.local(entry.path)), entry.content);
+  }
+  assert.ok(!fs.existsSync(mirror.local(unsupported.path)));
+  assert.ok(!fs.existsSync(mirror.local(outside.path)));
+  assert.ok(!fs.existsSync(mirror.local(oversizedPath)));
+
+  const manifest = JSON.parse(mirror.read(manifestName));
+  const files = Object.keys(manifest.files).sort();
+  assert.deepEqual(files, [article, rootVideo.path, upperMov.path, m4v.path, extraVideo.path].sort());
+  assert.ok(!files.includes(oversizedPath));
+  assert.ok(mirror.logs.some(line => line.includes('视频文件 4 个') && line.includes('≤200MB')));
+  assert.ok(mirror.logs.some(line => line.includes('跳过 1 个超过 200MB 的视频文件')));
+  assert.ok(mirror.logs.some(line => line.includes(oversizedPath) && line.includes('200.0MB')));
+  assertNoScratchFiles(mirror.dest);
+});
+
+test('removes a previously mirrored video once it exceeds the 200MB limit', async t => {
+  const mirror = fixture(t);
+  const oldVideo = file(`${batch}/old.mp4`, 'old-video');
+  mirror.write(oldVideo.path, oldVideo.content);
+  mirror.manifest([oldVideo]);
+  const oversized = {
+    path: oldVideo.path,
+    type: 'blob',
+    sha: oldVideo.sha,
+    size: 200 * 1024 * 1024 + 1,
+  };
+  const remote = snapshot([oversized]);
+  await syncFromGithub({ ...mirror, ...remote });
+  assert.deepEqual(remote.downloads, []);
+  assert.ok(!fs.existsSync(mirror.local(oldVideo.path)));
+  const manifest = JSON.parse(mirror.read(manifestName));
+  assert.deepEqual(manifest.files, {});
+  assertNoScratchFiles(mirror.dest);
 });

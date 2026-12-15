@@ -1,6 +1,6 @@
 # 运行环境与配置
 
-统一入口需要 Node.js（包声明 ≥ 20）、Bun 和 Edge 或 Chrome。本机技能目录链接到同一代码库。启动器先采用调用进程已有的变量，再用仓库根目录 `.env` 补缺。Bun 按 `WECHAT_BUN_PATH`、`~/.bun/bin/bun[.exe]`、PATH 依次查找。相对路径建议在仓库根目录使用，分开保存来源与私有状态。新设备从 [`.env.example`](../.env.example) 复制配置并替换示例路径。
+统一入口需要 Node.js（包声明 ≥ 20）、Bun 和 Edge 或 Chrome。本机技能目录链接到同一代码库。启动器先采用调用进程已有的变量，再用仓库根目录 `.env` 补缺。Bun 查找顺序：安装自检按 `WECHAT_BUN_PATH`/`BUN_PATH`、PATH、`~/.bun/bin/bun[.exe]` 与常见 Unix 路径依次探测；启动器优先 `WECHAT_BUN_PATH`，其次 `~/.bun/bin/bun[.exe]`，再回退 PATH。相对路径建议在仓库根目录使用，分开保存来源与私有状态。新设备从 [`.env.example`](../.env.example) 复制配置并替换示例路径。
 
 ## 镜像与本地来源
 

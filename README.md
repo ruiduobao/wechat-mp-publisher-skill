@@ -20,7 +20,7 @@
 - **核查真伪**：自动检查论文题目、DOI（Crossref / doi.org 标题比对）、arXiv、原文链接、本地图片与占位符；`WARN` / `FAIL` 逐篇跟进官网二次核验。
 - **检查登录态**：`--keepalive` 在专用浏览器 Profile 中探测官方后台首页，返回 `healthy` / `needs-qr` / `unknown`，不读取也不输出 Cookie。
 - **微信公众号排版**：完整的 Markdown 转公众号 HTML，零缩进、零异常空行，正文首位保留唯一完整 `<h1>`，列表外题可用 ≤15 字短标题覆写；内置 **10 个原创排版主题**，可用 `--theme` 指定。
-- **图片与视频插入**：图片经 CDP 直传微信素材并做 32×32 RGBA 像素顺位校验；Markdown 独立行写 `[[VIDEO:相对路径 | 标题]]` 即可走编辑器原生流程上传并插入本地 `mp4/mov/m4v` 视频，保存后核对视频数量与位置。
+- **图片与视频插入**：图片经 CDP 直传微信素材并做 32×32 RGBA 像素顺位校验；Markdown 独立行写 `[[VIDEO:相对路径 | 可选标题]]` 即可走编辑器原生流程上传并插入本地 `mp4/mov/m4v` 视频，保存后核对视频数量与位置。
 - **只存草稿**：所有写入止于保存草稿，绝不点击发表、群发或通知关注者，也不擅自删除历史草稿。
 - **8 项独立重开复验**：保存拿到 `appmsgid` 后，另开独立标签页物理重开同一草稿，逐项核对正文文字与图片顺序、零空行/无异常缩进、首位唯一 H1、文末原生名片、封面、作者、外部标题与正文图片集合；含视频的稿件追加视频保留检查。
 - **单篇自动同步**：`公众号/单篇` 目录中的未导入稿件按目录时间顺序当轮自动导入并发布，不再逐篇等待人工确认（源镜像保持只读）。
@@ -38,9 +38,10 @@
 
 环境与配置：
 1. 检查 Node.js ≥ 20、Bun ≥ 1.4、本机 Edge 或 Chrome。
-2. 运行 bun install --frozen-lockfile，再运行 node scripts/install-skill.mjs 做安装自检（可选 --dry-run 预演）。
-3. 从 .env.example 复制出 .env，按配置说明填入我的源目录、私有状态目录、作者与名片账号；如使用私有 GitHub 推文仓库，再配置 GITHUB_SYNC_* 变量。任何 token、Cookie、私有正文和状态都不要写入仓库或提交到 Git。
-4. 运行 node bin/launch-publisher.mjs --help 核对可用参数。
+2. 在仓库根目录运行 bun install --frozen-lockfile 安装依赖（非仓库目录先按上文克隆到固定目录）。
+3. 从 .env.example 复制出 .env（如 cp .env.example .env），按配置说明填入我的源目录、私有状态目录、作者与名片账号；如使用私有 GitHub 推文仓库，再配置 GITHUB_SYNC_* 变量。任何 token、Cookie、私有正文和状态都不要写入仓库或提交到 Git。
+4. 运行 node scripts/install-skill.mjs 做安装自检（先看 --help，可加 --dry-run 预演）：缺依赖时会自动执行 bun install --frozen-lockfile，然后同步主题、检查 .env 并运行 TypeScript 检查。若 Bun 不在 PATH，可用 WECHAT_BUN_PATH 或 BUN_PATH 指定 bun 可执行文件绝对路径；脚本也会自动探测 ~/.bun/bin/bun[.exe]（Windows 为 %USERPROFILE%\.bun\bin\bun.exe），配置路径无效时会报告问题并回退探测。缺少 .env、关键键或源目录不存在时自检会返回非 0 并列出待配置项，先完成第 3 步再重跑至显示“就绪”。
+5. 运行 node bin/launch-publisher.mjs --help 核对可用参数。
 
 硬性边界：
 - 只保存微信公众号草稿（Drafts Only）。绝对不要发表、群发、通知关注者或删除历史草稿。
@@ -56,12 +57,21 @@
 **首次启动建议按顺序运行**（Agent 会代你执行）：
 
 ```bash
-node scripts/install-skill.mjs                      # 安装自检：依赖、主题、.env 提示与类型检查
-node scripts/sync-from-github.mjs                   # 如配置了私有源；拉取失败即停
-node bin/launch-publisher.mjs --check --verify       # 只读预检 + 内容核查
-node bin/launch-publisher.mjs --keepalive            # 需要写入时先确认登录态
+git clone https://github.com/ruiduobao/wechat-mp-publisher-skill.git && cd wechat-mp-publisher-skill  # 首次克隆；已克隆则跳过
+bun install --frozen-lockfile                      # 安装依赖（postinstall 会同步主题）
+cp .env.example .env                               # 复制配置模板（PowerShell 可用 Copy-Item .env.example .env）
+# 编辑 .env：填入源目录、私有状态路径、作者与名片账号；私有推文源再填 GITHUB_SYNC_*
+node scripts/install-skill.mjs --help              # 查看自检步骤与 Bun 查找顺序（--dry-run 只预演）
+node scripts/install-skill.mjs                     # 安装自检：定位 Bun、缺依赖时安装、同步主题、检查 .env 与类型检查；显示“就绪”再继续
+node scripts/sync-from-github.mjs                  # 如配置了私有源；拉取失败即停
+node bin/launch-publisher.mjs --check --verify     # 只读预检 + 内容核查
+node bin/launch-publisher.mjs --keepalive          # 需要写入时先确认登录态
 node bin/launch-publisher.mjs --titles ./private-data/titles-override.json
 ```
+
+若终端提示 `bun: command not found`，把 `~/.bun/bin`（Windows 为 `%USERPROFILE%\.bun\bin`）加入 PATH，或使用 `bun` 的绝对路径；`install-skill.mjs` 与统一启动器会自动探测该位置，也可用 `WECHAT_BUN_PATH`（安装自检同时兼容 `BUN_PATH`）显式指定。
+
+自检退出状态：缺少 `.env`、`WECHAT_MUSE_ROOT` / `WECHAT_LOCAL_ROOT` / `WECHAT_HISTORY_FILE` 未显式配置、配置的源目录不存在、Bun 配置路径无效或依赖/主题/类型检查失败时返回 1，输出“未就绪”并列出需要处理的问题，不会显示“就绪”或下一步；全部通过返回 0。`--dry-run` 只展示计划（不执行命令、不写文件），同样报告待配置项：全部就绪返回 0，存在问题返回 1；缺少 `.env` 时会提示先 `cp .env.example .env` 配置后重跑。
 
 首次真实写入会以独立脱管进程启动带调试端口的专用浏览器（隔离 Profile，不影响日常浏览器）。如探测到需要登录，请在专用窗口人工扫码后重跑；会话期限由微信平台控制。
 
@@ -79,7 +89,7 @@ node bin/launch-publisher.mjs --titles ./private-data/titles-override.json
 | “这篇文章标题太长，给我起个 15 字内的短标题并更新草稿” | `bun run titles` 合并映射 → 单篇保存/更新 |
 | “X 这篇更新没成功，看一下为什么” | 查 `--check --id`、重开复验与 `last-verification-failure.json`，按原因处理或暂扣 |
 | “给这篇换个排版主题再存草稿” | `--theme <主题名>`（见下方 10 个主题），重建正文并复验 |
-| “把这篇里的视频也插进草稿” | 识别 `[[VIDEO:相对路径 | 标题]]`，本地上传视频、插入并复验位置与数量 |
+| “把这篇里的视频也插进草稿” | 识别 `[[VIDEO:相对路径 | 可选标题]]`，本地上传视频、插入并复验位置与数量 |
 | “把旧草稿的作者/封面/名片修一下，不要新建” | `--repair --id <articleId>` 原地修补 |
 | “用最新源文重建这篇原草稿的正文和图片” | `--refresh-content --id <articleId>`，保存回同一微信 ID |
 | “写一篇/改一篇本地文章，检查后存草稿” | 先核查 `--check --verify`，再单篇 `--id` 保存并复验 |

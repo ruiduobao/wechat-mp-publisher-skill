@@ -10,12 +10,12 @@ description: 从私有 GitHub 镜像同步 Muse 推文，核查论文与配图�
 - 写入前核查来源、论文题名、DOI/arXiv、原文链接与本地配图的真实性，无法核实的稿件暂扣。
 - 将 Markdown 推文排版为公众号普通长文：保留完整原题作为正文首标题，为新文提炼不超过 15 个字符的外题，处理封面与文末原生名片。
 - 新建、更新或修补已有草稿，并在保存后独立重开同一草稿完成验收。
-- 本地图片与视频：Markdown 独立行 `[[VIDEO:相对路径 | 标题]]` 会自动上传并插入；内置 10 种排版主题（amber/card/cyan/ink/jade/magazine/ocean/olive/vermilion/violet），用 `--theme` 选择。
+- 本地图片与视频：Markdown 独立行 `[[VIDEO:相对路径 | 可选标题]]` 会自动上传并插入；内置 10 种排版主题（amber/card/cyan/ink/jade/magazine/ocean/olive/vermilion/violet），用 `--theme` 选择。
 - 只读查询：按关键词定位稿件、查看最新候选、检查专用浏览器登录状态。
 
 ## 何时使用
 用户提到“更新公众号草稿 / 把某篇存到草稿箱 / 拉取最新推文 / 某篇在不在本地 / 查看最新候选或漏稿 / 换图改正文或修作者、外题、封面、名片 / 检查登录”时使用本技能。
-给出 GitHub 仓库链接要求安装或校验环境时，先把仓库克隆到本机固定目录，再运行 `node scripts/install-skill.mjs`（支持 `--dry-run` 预演）；日常操作统一通过 `bin/launch-publisher.mjs` 执行，参数以其 `--help` 为准。
+给出 GitHub 仓库链接要求安装或校验环境时，先按 README 提示把仓库克隆到本机固定目录，运行 `bun install --frozen-lockfile`，并把 `.env.example` 复制为 `.env` 填好源目录、私有状态路径与必要账号配置，再运行 `node scripts/install-skill.mjs`（`--help` 查看说明、`--dry-run` 预演）：缺少 `.env`、关键键或配置的源目录不存在会列为待配置问题并返回非 0（`--dry-run` 同样报告，全部就绪才返回 0）；Bun 不在 PATH 或配置路径无效时会诊断并回退探测 `~/.bun/bin/bun[.exe]`，也可用 `WECHAT_BUN_PATH`/`BUN_PATH` 指定有效可执行文件。日常操作统一通过 `bin/launch-publisher.mjs` 执行，参数以其 `--help` 为准。
 
 ## 安全边界（红线）
 - **只保存草稿**：操作止于草稿箱的保存，绝不发表、群发、通知关注者或擅自删除历史草稿。

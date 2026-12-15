@@ -595,7 +595,7 @@ export interface ConnectedHome {
 const windowsBrowserFilter = `Name='msedge.exe' OR Name='chrome.exe'`;
 
 /** 按 Windows 引号和反斜杠规则读取独立参数，避免把其它参数中的文字当作开关。 */
-export function matchWindowsBrowserProfile(commandLine: string, profileDir: string): { debugPort: number | null } | null {
+function tokenizeWindowsCommandLine(commandLine: string): string[] | null {
   const args: string[] = [];
   let argument = '';
   let inQuotes = false;
@@ -622,7 +622,16 @@ export function matchWindowsBrowserProfile(commandLine: string, profileDir: stri
   }
   if (inQuotes) return null;
   if (argument) args.push(argument);
+  return args;
+}
 
+function parseWindowsBrowserCommandLine(commandLine: string, profileDir: string): {
+  debugPort: number | null;
+  ambiguousPorts: number[];
+  isMainProcess: boolean;
+} | null {
+  const args = tokenizeWindowsCommandLine(commandLine);
+  if (!args) return null;
   const switches = args.slice(1);
   const separator = switches.indexOf('--');
   if (separator >= 0) switches.length = separator;
@@ -633,8 +642,30 @@ export function matchWindowsBrowserProfile(commandLine: string, profileDir: stri
   if (path.win32.resolve(directory).toLowerCase() !== path.win32.resolve(profileDir).toLowerCase()) return null;
 
   const ports = switches.filter(arg => /^(?:--?|\/)remote-debugging-port(?:=|$)/i.test(arg));
-  const debugPort = ports.length === 1 ? parseDebugPort(ports[0]!.match(/=(\d+)$/)?.[1]) : null;
-  return { debugPort };
+  let debugPort: number | null = null;
+  let ambiguousPorts: number[] = [];
+  if (ports.length === 1) {
+    debugPort = parseDebugPort(ports[0]!.match(/=(\d+)$/)?.[1]);
+  } else if (ports.length > 1) {
+    const values = ports.map(arg => parseDebugPort(arg.match(/=(\d+)$/)?.[1]));
+    const valid = values.filter((value): value is number => value !== null);
+    const distinct = [...new Set(valid)].sort((a, b) => a - b);
+    if (valid.length === ports.length && distinct.length === 1) {
+      debugPort = distinct[0]!;
+    } else {
+      ambiguousPorts = distinct;
+    }
+  }
+  const isMainProcess = !switches.some(arg => /^(?:--?type)(?:=|$)/i.test(arg));
+  return { debugPort, ambiguousPorts, isMainProcess };
+}
+
+export function matchWindowsBrowserProfile(commandLine: string, profileDir: string): { debugPort: number | null; ambiguousPorts?: number[] } | null {
+  const parsed = parseWindowsBrowserCommandLine(commandLine, profileDir);
+  if (!parsed) return null;
+  return parsed.ambiguousPorts.length > 0
+    ? { debugPort: null, ambiguousPorts: parsed.ambiguousPorts }
+    : { debugPort: parsed.debugPort };
 }
 
 function parseDebugPort(value: string | undefined): number | null {
@@ -643,37 +674,318 @@ function parseDebugPort(value: string | undefined): number | null {
   return port > 0 && port <= 65_535 ? port : null;
 }
 
-function queryWindowsBrowserProcesses(profileDir: string) {
+export interface WindowsBrowserProcessInfo {
+  pid: number;
+  parentPid: number | null;
+  started: string;
+  debugPort: number | null;
+  ambiguousPorts: number[];
+  isMainProcess: boolean;
+}
+
+export interface WindowsBrowserProcessQueryResult {
+  ok: boolean;
+  processes: WindowsBrowserProcessInfo[];
+  integrityLevel: number | null;
+  lowIntegrity: boolean;
+  reason?: string;
+}
+
+export interface WindowsBrowserScan extends WindowsBrowserProcessQueryResult {
+  complete: boolean;
+}
+
+function failedBrowserQuery(reason: string, integrityLevel: number | null = null): WindowsBrowserProcessQueryResult {
+  return { ok: false, processes: [], integrityLevel, lowIntegrity: false, reason };
+}
+
+/**
+ * 解析 WMI 查询输出。空输出、截断/非法 JSON、PowerShell 非零退出都必须显式标记为失败，
+ * 不能悄悄当成“没有专用浏览器进程”，否则会触发错误的清理与重复拉起。
+ */
+export function parseWindowsBrowserProcessQueryOutput(rawOutput: string, profileDir: string): WindowsBrowserProcessQueryResult {
+  const text = String(rawOutput ?? '').replace(/^\uFEFF/, '').trim();
+  if (!text) return failedBrowserQuery('empty-output');
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    return failedBrowserQuery('invalid-json');
+  }
+  if (!payload || typeof payload !== 'object') return failedBrowserQuery('invalid-payload');
+
+  const envelope = payload as { integrityLevel?: unknown; processes?: unknown };
+  const rawRows = Array.isArray(payload) ? payload : (envelope.processes ?? null);
+  if (rawRows === null || rawRows === undefined || typeof rawRows !== 'object') return failedBrowserQuery('missing-processes');
+  const rows = Array.isArray(rawRows) ? rawRows : [rawRows];
+
+  let integrityLevel: number | null = null;
+  if (!Array.isArray(payload) && envelope.integrityLevel !== undefined && envelope.integrityLevel !== null && envelope.integrityLevel !== '') {
+    const parsed = Number(envelope.integrityLevel);
+    if (Number.isFinite(parsed)) integrityLevel = parsed;
+  }
+  const lowIntegrity = integrityLevel !== null && integrityLevel < 8192;
+
+  const processes: WindowsBrowserProcessInfo[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const record = row as { ProcessId?: unknown; ParentProcessId?: unknown; CommandLine?: unknown; Started?: unknown };
+    const pid = Number(record.ProcessId);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    const started = String(record.Started ?? '');
+    if (!/^\d+$/.test(started)) continue;
+    const parsed = parseWindowsBrowserCommandLine(String(record.CommandLine ?? ''), profileDir);
+    if (!parsed) continue;
+    const parentPidValue = Number(record.ParentProcessId);
+    const parentPid = Number.isSafeInteger(parentPidValue) && parentPidValue > 0 ? parentPidValue : null;
+    processes.push({
+      pid,
+      parentPid,
+      started,
+      debugPort: parsed.ambiguousPorts.length > 0 ? null : parsed.debugPort,
+      ambiguousPorts: parsed.ambiguousPorts,
+      isMainProcess: parsed.isMainProcess,
+    });
+  }
+  return {
+    ok: true,
+    processes,
+    integrityLevel,
+    lowIntegrity,
+  };
+}
+
+function queryWindowsBrowserProcesses(profileDir: string): WindowsBrowserProcessQueryResult {
   try {
     const script = [
       '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
-      `$rows = Get-CimInstance Win32_Process -Filter "${windowsBrowserFilter}" | Select-Object ProcessId, CommandLine, @{Name='Started'; Expression={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks.ToString() } else { '' } }}`,
-      'ConvertTo-Json -InputObject @($rows) -Compress',
+      `$rows = Get-CimInstance Win32_Process -Filter "${windowsBrowserFilter}" | Select-Object ProcessId, ParentProcessId, CommandLine, @{Name='Started'; Expression={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks.ToString() } else { '' } }}`,
+      `$who = & "$env:SystemRoot\\System32\\whoami.exe" /groups /fo csv 2>$null | Out-String`,
+      `$il = if ($who -match 'S-1-16-(\\d+)') { [int]$Matches[1] } else { -1 }`,
+      '$payload = [ordered]@{ integrityLevel = $il; processes = @($rows) }',
+      'ConvertTo-Json -InputObject $payload -Compress -Depth 5',
     ].join('\n');
     // 进程多、冷启动高负载时 CIM 查询可能超过 10 秒；超时会被误判为“浏览器未运行”并触发重复拉起。
-    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { timeout: 30_000, encoding: 'utf-8' });
-    if (output.status !== 0 || !output.stdout.trim()) return [];
-    const processes = JSON.parse(output.stdout) as Array<{ ProcessId: number; CommandLine?: string; Started?: string }>;
-    return processes.flatMap(proc => {
-      const match = matchWindowsBrowserProfile(proc.CommandLine || '', profileDir);
-      return match && Number.isSafeInteger(proc.ProcessId) && proc.ProcessId > 0 && proc.Started && /^\d+$/.test(proc.Started)
-        ? [{ pid: proc.ProcessId, started: proc.Started, debugPort: match.debugPort }]
-        : [];
+    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], {
+      timeout: 30_000,
+      encoding: 'utf-8',
+      maxBuffer: 8 * 1024 * 1024,
     });
+    if (output.error) return failedBrowserQuery(`spawn-error:${output.error.message}`);
+    if (output.status !== 0) return failedBrowserQuery(`powershell-exit:${output.status}`);
+    return parseWindowsBrowserProcessQueryOutput(output.stdout ?? '', profileDir);
+  } catch (error) {
+    return failedBrowserQuery(`query-exception:${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * CIM 查询会间歇性返回不完整列表（漏掉带调试端口的主进程）；多查几次合并，避免误判成“浏览器未运行”。
+ * 低完整性进程（例如带有 Low Mandatory Level 标记的 bun.exe 拉起的 PowerShell）看不到高完整性浏览器主进程，
+ * 重复查询也无法补全，因此遇到 lowIntegrity 立即返回，由调用方用子进程父 PID + 监听端口兜底。
+ */
+function findWindowsBrowserProcesses(profileDir: string, maxAttempts = 3): WindowsBrowserScan {
+  if (process.platform !== 'win32') {
+    return { ok: true, complete: true, processes: [], integrityLevel: null, lowIntegrity: false };
+  }
+  const merged = new Map<number, WindowsBrowserProcessInfo>();
+  let ok = false;
+  let failures = 0;
+  let lastReason: string | undefined;
+  let integrityLevel: number | null = null;
+  let lowIntegrity = false;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const result = queryWindowsBrowserProcesses(profileDir);
+    if (!result.ok) {
+      failures += 1;
+      lastReason = result.reason;
+      continue;
+    }
+    ok = true;
+    if (result.integrityLevel !== null) integrityLevel = result.integrityLevel;
+    lowIntegrity = lowIntegrity || result.lowIntegrity;
+    for (const proc of result.processes) merged.set(proc.pid, proc);
+    const processes = [...merged.values()];
+    if (result.lowIntegrity) break;
+    if (processes.some(proc => proc.debugPort !== null || proc.ambiguousPorts.length > 0)) break;
+  }
+  return {
+    ok,
+    complete: ok && failures === 0 && !lowIntegrity,
+    processes: [...merged.values()],
+    integrityLevel,
+    lowIntegrity,
+    reason: ok ? undefined : (lastReason ?? 'query-failed'),
+  };
+}
+
+export function summarizeWindowsBrowserDebugPorts(processes: WindowsBrowserProcessInfo[]): { ports: number[]; ambiguousPorts: number[] } {
+  const ports = new Set<number>();
+  const ambiguous = new Set<number>();
+  for (const proc of processes) {
+    for (const port of proc.ambiguousPorts) ambiguous.add(port);
+    if (proc.debugPort !== null) ports.add(proc.debugPort);
+  }
+  return {
+    ports: [...ports].sort((a, b) => a - b),
+    ambiguousPorts: [...ambiguous].sort((a, b) => a - b),
+  };
+}
+
+/**
+ * 低完整性进程看不到浏览器主进程命令行，但能看到其沙箱化子进程（如 --type=gpu-process / utility）。
+ * 子进程命令行里的 user-data-dir 已精确匹配专用 Profile，其父 PID 即主进程 PID。
+ */
+export function collectWindowsBrowserHiddenParentPids(processes: WindowsBrowserProcessInfo[]): number[] {
+  const visiblePids = new Set(processes.map(proc => proc.pid));
+  const parentPids = new Set<number>();
+  for (const proc of processes) {
+    if (proc.isMainProcess || !proc.parentPid) continue;
+    if (!visiblePids.has(proc.parentPid)) parentPids.add(proc.parentPid);
+  }
+  return [...parentPids].sort((a, b) => a - b);
+}
+
+export interface WindowsBrowserListenerRecord {
+  pid: number;
+  port: number;
+}
+
+export interface WindowsBrowserListenerQueryResult {
+  ok: boolean;
+  ports: number[];
+  reason?: string;
+}
+
+function parseWindowsBrowserListenerPayload(rawOutput: string): { ok: boolean; records: WindowsBrowserListenerRecord[]; reason?: string } {
+  const text = String(rawOutput ?? '').replace(/^\uFEFF/, '').trim();
+  if (!text) return { ok: false, records: [], reason: 'empty-output' };
+  let payload: { listeners?: unknown } | unknown[];
+  try {
+    payload = JSON.parse(text) as { listeners?: unknown } | unknown[];
+  } catch {
+    return { ok: false, records: [], reason: 'invalid-json' };
+  }
+  if (!payload || typeof payload !== 'object') return { ok: false, records: [], reason: 'invalid-payload' };
+  const rawListeners = Array.isArray(payload) ? payload : payload.listeners;
+  if (rawListeners === null || rawListeners === undefined || typeof rawListeners !== 'object') {
+    return { ok: false, records: [], reason: 'missing-listeners' };
+  }
+  const rows = Array.isArray(rawListeners) ? rawListeners : [rawListeners];
+  const records: WindowsBrowserListenerRecord[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const listener = row as { pid?: unknown; OwningProcess?: unknown; port?: unknown; LocalPort?: unknown };
+    const pid = Number(listener.pid ?? listener.OwningProcess);
+    const port = Number(listener.port ?? listener.LocalPort);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(port) || port <= 0 || port > 65_535) continue;
+    records.push({ pid, port });
+  }
+  return { ok: true, records };
+}
+
+export function parseWindowsBrowserListenerQueryOutput(rawOutput: string, parentPids: number[]): WindowsBrowserListenerQueryResult {
+  const parsed = parseWindowsBrowserListenerPayload(rawOutput);
+  if (!parsed.ok) return { ok: false, ports: [], reason: parsed.reason };
+  const allowed = new Set(parentPids);
+  if (allowed.size === 0) return { ok: true, ports: [] };
+  const ports = new Set<number>();
+  for (const record of parsed.records) {
+    if (allowed.has(record.pid)) ports.add(record.port);
+  }
+  return { ok: true, ports: [...ports].sort((a, b) => a - b) };
+}
+
+export function parseWindowsBrowserListenerPortsOutput(rawOutput: string, parentPids: number[]): number[] {
+  return parseWindowsBrowserListenerQueryOutput(rawOutput, parentPids).ports;
+}
+
+export function parseWindowsBrowserListenerOwnerPids(rawOutput: string, port: number): number[] {
+  const parsed = parseWindowsBrowserListenerPayload(rawOutput);
+  if (!parsed.ok) return [];
+  const pids = new Set<number>();
+  for (const record of parsed.records) {
+    if (record.port === port) pids.add(record.pid);
+  }
+  return [...pids].sort((a, b) => a - b);
+}
+
+export function parseWindowsBrowserListenerQueryResult(
+  result: { error?: unknown; status: number | null; stdout?: string | null },
+  parentPids: number[],
+): WindowsBrowserListenerQueryResult {
+  if (result.error) {
+    const code = typeof result.error === 'object' && result.error !== null && 'code' in result.error
+      ? String((result.error as { code?: unknown }).code)
+      : '';
+    return { ok: false, ports: [], reason: code === 'ETIMEDOUT' ? 'timeout' : 'spawn-error' };
+  }
+  if (result.status !== 0) return { ok: false, ports: [], reason: `powershell-exit:${result.status}` };
+  return parseWindowsBrowserListenerQueryOutput(result.stdout ?? '', parentPids);
+}
+
+function queryWindowsBrowserListenerPorts(parentPids: number[]): WindowsBrowserListenerQueryResult {
+  if (parentPids.length === 0) return { ok: true, ports: [] };
+  try {
+    const script = [
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      `$ids = @(${parentPids.join(', ')})`,
+      '$rows = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | ForEach-Object { [ordered]@{ pid = [int]$_.OwningProcess; port = [int]$_.LocalPort } })',
+      'ConvertTo-Json -InputObject ([ordered]@{ listeners = $rows }) -Compress -Depth 4',
+    ].join('\n');
+    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], {
+      timeout: 15_000,
+      encoding: 'utf-8',
+      maxBuffer: 1 * 1024 * 1024,
+    });
+    return parseWindowsBrowserListenerQueryResult({ error: output.error, status: output.status, stdout: output.stdout }, parentPids);
+  } catch (error) {
+    return { ok: false, ports: [], reason: `query-exception:${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+function queryWindowsBrowserListenerOwnerPids(port: number): number[] {
+  try {
+    const script = [
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      `$rows = @(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { [ordered]@{ pid = [int]$_.OwningProcess; port = [int]$_.LocalPort } })`,
+      'ConvertTo-Json -InputObject ([ordered]@{ listeners = $rows }) -Compress -Depth 4',
+    ].join('\n');
+    const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], {
+      timeout: 15_000,
+      encoding: 'utf-8',
+      maxBuffer: 1 * 1024 * 1024,
+    });
+    if (output.error || output.status !== 0) return [];
+    return parseWindowsBrowserListenerOwnerPids(output.stdout ?? '', port);
   } catch {
     return [];
   }
 }
 
-/** CIM 查询会间歇性返回不完整列表（漏掉带调试端口的主进程）；多查几次合并，避免误判成“浏览器未运行”。 */
-function findWindowsBrowserProcesses(profileDir: string) {
-  if (process.platform !== 'win32') return [];
-  const merged = new Map<number, ReturnType<typeof queryWindowsBrowserProcesses>[number]>();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    for (const proc of queryWindowsBrowserProcesses(profileDir)) merged.set(proc.pid, proc);
-    if ([...merged.values()].some(proc => proc.debugPort !== null)) break;
+export function isTrustedCdpMarkerPort(
+  markerPort: number,
+  evidence: { ownerPids: number[]; trustedPids: number[]; profilePort?: number | null },
+): boolean {
+  if (evidence.profilePort !== null && evidence.profilePort !== undefined && evidence.profilePort === markerPort) return true;
+  const trusted = new Set(evidence.trustedPids);
+  return evidence.ownerPids.some(pid => trusted.has(pid));
+}
+
+export function describeDedicatedBrowserScanLimitation(scan: WindowsBrowserScan): string | null {
+  if (!scan.ok) {
+    return `[wechat-batch] 无法读取专用 Profile 浏览器进程列表 (${scan.reason ?? 'WMI 查询失败'})，未终止任何进程，已停止自动清理与拉起`;
   }
-  return [...merged.values()];
+  if (scan.processes.length === 0) return null;
+  const hasVisibleMain = scan.processes.some(proc => proc.isMainProcess);
+  if (!hasVisibleMain || scan.lowIntegrity) {
+    const hiddenParents = collectWindowsBrowserHiddenParentPids(scan.processes);
+    const detail = hasVisibleMain
+      ? '当前进程处于低完整性视图，无法确认主进程状态'
+      : `仅检测到专用 Profile 的子进程（父进程 PID: ${hiddenParents.join(', ') || '未知'}），未看到主进程`;
+    return `[wechat-batch] ${detail}（可能受当前进程权限完整性限制），未终止/误杀任何进程；请检查专用浏览器调试端口或 DevToolsActivePort 后重试`;
+  }
+  return null;
 }
 
 /**
@@ -695,11 +1007,10 @@ export function isOfficialHomeTargetUrl(rawUrl: string): boolean {
  * 专用 Profile 的调试端口可能“进程还在、CDP 已无响应”（浏览器卡死或代理拦截）。
  * 只终止 user-data-dir 精确匹配的 Windows 浏览器进程，终止前复核进程启动时间。
  */
-export function terminateDedicatedBrowser(profileDir: string): number {
-  const processes = findWindowsBrowserProcesses(profileDir);
+function terminateWindowsBrowserProcesses(processes: WindowsBrowserProcessInfo[]): number {
   if (processes.length === 0) return 0;
   try {
-    const identities = processes.map(({ pid, started }) => `@{ Id = ${pid}; Started = '${started}' }`);
+    const identities = processes.map(proc => `@{ Id = ${proc.pid}; Started = '${proc.started}' }`);
     const script = [
       `$identities = @(${identities.join(', ')})`,
       '$killed = 0',
@@ -712,10 +1023,25 @@ export function terminateDedicatedBrowser(profileDir: string): number {
       'Write-Output $killed',
     ].join('\n');
     const output = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf-8', timeout: 15_000 });
-    return output.status === 0 ? Number(output.stdout.trim()) || 0 : 0;
+    if (output.error || output.status !== 0) return 0;
+    const text = String(output.stdout ?? '').replace(/^\uFEFF/, '').trim();
+    return /^\d+$/.test(text) ? Number(text) : 0;
   } catch {
     return 0;
   }
+}
+
+/**
+ * 专用 Profile 的调试端口可能“进程还在、CDP 已无响应”（浏览器卡死或代理拦截）。
+ * 只终止 user-data-dir 精确匹配的 Windows 浏览器进程，终止前复核进程启动时间。
+ * 只有在扫描成功且确实看到主进程时才清理：若只看到子进程（低完整性会话漏掉主进程），
+ * 不得把正在运行的主进程的子进程当作“无端口残留”误杀。
+ */
+export function terminateDedicatedBrowser(profileDir: string): number {
+  const scan = findWindowsBrowserProcesses(profileDir);
+  if (!scan.ok || scan.processes.length === 0) return 0;
+  if (!scan.processes.some(proc => proc.isMainProcess)) return 0;
+  return terminateWindowsBrowserProcesses(scan.processes);
 }
 
 /** 专用浏览器端口标记：WMI 在部分沙箱/会话下看不到桌面进程，需用上次成功连接的端口兜底。 */
@@ -766,14 +1092,130 @@ async function fetchProfileCdpVersion(profileDir: string) {
 }
 
 /** 轮询等待调试端口真正可用（浏览器冷启动时端口可能晚于进程出现）。 */
-async function waitForCdpVersion(profileDir: string, port: number | null, timeoutMs: number): Promise<any | null> {
+async function waitForCdpVersion(
+  profileDir: string,
+  port: number | null,
+  timeoutMs: number,
+  shouldAbort?: () => boolean,
+): Promise<any | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (shouldAbort?.()) return null;
     const version = port ? await fetchCdpVersion(port) : (await fetchProfileCdpVersion(profileDir))?.version;
     if (version?.webSocketDebuggerUrl) return version;
+    if (shouldAbort?.()) return null;
     await sleep(500);
   }
   return null;
+}
+
+interface ResolvedCdpEndpoint {
+  port: number;
+  version: any | null;
+  source: 'process' | 'profile-file' | 'hidden-parent' | 'marker';
+}
+
+export interface HiddenBrowserCdpProbe {
+  port: number;
+  version: any | null;
+}
+
+/**
+ * 只接受真正返回 CDP /json/version 的监听端口；单端口无响应返回 null（不伪造端点），
+ * 多端口全部无响应或出现多个 CDP 响应时明确报错。
+ */
+export function selectHiddenBrowserCdpEndpoint(probes: HiddenBrowserCdpProbe[]): { port: number; version: any } | null {
+  const live = probes.filter(probe => probe.version?.webSocketDebuggerUrl);
+  if (live.length > 1) {
+    throw new Error(`[wechat-batch] 专用 Profile 主进程存在多个调试端口 (${live.map(probe => probe.port).join(', ')})，无法确认应连接的浏览器`);
+  }
+  if (live.length === 1) return { port: live[0]!.port, version: live[0]!.version };
+  if (probes.length > 1) {
+    throw new Error(`[wechat-batch] 专用 Profile 主进程监听端口 (${probes.map(probe => probe.port).join(', ')}) 均无 CDP 响应，无法确认调试端口`);
+  }
+  return null;
+}
+
+async function discoverHiddenBrowserEndpoint(scan: WindowsBrowserScan): Promise<{ port: number; version: any } | null> {
+  const parentPids = collectWindowsBrowserHiddenParentPids(scan.processes);
+  if (parentPids.length === 0) return null;
+  const listenerQuery = queryWindowsBrowserListenerPorts(parentPids);
+  if (!listenerQuery.ok) {
+    throw new Error(`[wechat-batch] 无法确认专用 Profile 主进程监听端口 (${listenerQuery.reason ?? '查询失败'})，未终止任何进程；请检查专用浏览器调试端口或 DevToolsActivePort`);
+  }
+  if (listenerQuery.ports.length === 0) return null;
+  const probes = await Promise.all(listenerQuery.ports.map(async port => ({ port, version: await fetchCdpVersion(port, 1500) })));
+  return selectHiddenBrowserCdpEndpoint(probes);
+}
+
+/** 汇总进程扫描、DevToolsActivePort、子进程父 PID 监听端口与端口标记，遇到多端口歧义直接报错。 */
+async function resolveExistingBrowserEndpoint(profileDir: string, scan: WindowsBrowserScan): Promise<ResolvedCdpEndpoint | null> {
+  const summary = summarizeWindowsBrowserDebugPorts(scan.processes);
+  if (summary.ambiguousPorts.length > 0 || scan.processes.some(proc => proc.ambiguousPorts.length > 0)) {
+    const detail = summary.ambiguousPorts.length > 0 ? summary.ambiguousPorts.join(', ') : '无法解析';
+    throw new Error(`[wechat-batch] 专用 Profile 浏览器进程的命令行存在多个调试端口 (${detail})，无法确认应连接的浏览器`);
+  }
+  if (summary.ports.length > 1) {
+    throw new Error(`[wechat-batch] 专用 Profile 有多个调试端口 (${summary.ports.join(', ')})，无法确认应连接的浏览器`);
+  }
+
+  let port: number | null = summary.ports.length === 1 ? summary.ports[0]! : null;
+  let version: any | null = null;
+  let source: ResolvedCdpEndpoint['source'] = 'process';
+
+  const profileEndpoint = await fetchProfileCdpVersion(profileDir);
+  if (profileEndpoint) {
+    if (port !== null && port !== profileEndpoint.port) {
+      throw new Error(`[wechat-batch] 专用 Profile 存在多个调试端口 (进程 ${port} / DevToolsActivePort ${profileEndpoint.port})，无法确认应连接的浏览器`);
+    }
+    if (port === null) {
+      port = profileEndpoint.port;
+      version = profileEndpoint.version;
+      source = 'profile-file';
+    } else {
+      version = profileEndpoint.version;
+    }
+  }
+
+  if (port === null) {
+    const discovered = await discoverHiddenBrowserEndpoint(scan);
+    if (discovered) {
+      port = discovered.port;
+      version = discovered.version;
+      source = 'hidden-parent';
+    }
+  }
+
+  if (port === null) {
+    const marked = readCdpPortMarker();
+    if (marked) {
+      const trustedMarkerPids = [
+        ...scan.processes.filter(proc => proc.isMainProcess).map(proc => proc.pid),
+        ...collectWindowsBrowserHiddenParentPids(scan.processes),
+      ];
+      const ownerPids = queryWindowsBrowserListenerOwnerPids(marked);
+      const trusted = isTrustedCdpMarkerPort(marked, {
+        ownerPids,
+        trustedPids: trustedMarkerPids,
+        profilePort: profileEndpoint?.port ?? null,
+      });
+      if (!trusted) {
+        console.warn(`[wechat-batch] 已忽略端口标记 ${marked}：监听进程 ${ownerPids.join(', ') || '未知'} 无法确认属于专用 Profile`);
+      } else {
+        const markedVersion = await fetchCdpVersion(marked);
+        if (markedVersion?.webSocketDebuggerUrl) {
+          port = marked;
+          version = markedVersion;
+          source = 'marker';
+          console.log(`[wechat-batch] 进程扫描不可见，改用经归属校验的调试端口标记: ${marked}`);
+        } else {
+          console.warn(`[wechat-batch] 端口标记 ${marked} 可确认归属但 CDP 无响应，已忽略`);
+        }
+      }
+    }
+  }
+
+  return port === null ? null : { port, version, source };
 }
 
 export interface HomeSessionOptions {
@@ -788,22 +1230,16 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
   const profileDir = getDefaultProfileDir();
   let cdp: CdpConnection | undefined;
 
-  const ports = new Set(findWindowsBrowserProcesses(profileDir).map(proc => proc.debugPort).filter(port => port !== null));
-  const fixedPort = ports.size === 1 ? [...ports][0]! : null;
-  const profileEndpoint = fixedPort ? null : await fetchProfileCdpVersion(profileDir);
-  let port = fixedPort ?? profileEndpoint?.port;
-  if (!port && ports.size > 1) throw new Error('[wechat-batch] 专用 Profile 有多个调试端口，无法确认应连接的浏览器');
-  if (!port) {
-    const marked = readCdpPortMarker();
-    if (marked && (await fetchCdpVersion(marked))) {
-      port = marked;
-      console.log(`[wechat-batch] 进程扫描不可见，改用上次成功连接的调试端口: ${marked}`);
-    }
+  let scan = findWindowsBrowserProcesses(profileDir);
+  const resolved = await resolveExistingBrowserEndpoint(profileDir, scan);
+  const port = resolved?.port ?? null;
+  if (port === null && !scan.ok) {
+    throw new Error(`[wechat-batch] 无法读取专用 Profile 浏览器进程列表 (${scan.reason ?? 'WMI 查询失败'})，已停止自动拉起`);
   }
 
-  if (port) {
+  if (port !== null) {
     // 先用轮询确认端口真的可服务，避免冷启动竞态把“还没起来”误判成“连不上”。
-    const version = profileEndpoint?.version ?? await waitForCdpVersion(profileDir, port, 3_000);
+    const version = resolved?.version ?? await waitForCdpVersion(profileDir, port, 3_000);
     if (version) {
       try {
         cdp = await CdpConnection.connect(version.webSocketDebuggerUrl, 12_000);
@@ -813,6 +1249,11 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
     }
     if (cdp) {
       writeCdpPortMarker(port);
+      if (resolved?.source === 'hidden-parent') {
+        console.log(`[wechat-batch] 已通过专用 Profile 子进程定位被低完整性会话隐藏的主进程调试端口: ${port}`);
+      } else if (resolved?.source === 'profile-file') {
+        console.log(`[wechat-batch] 已通过 DevToolsActivePort 定位专用浏览器调试端口: ${port}`);
+      }
       console.log(`[wechat-batch] 成功连接已有浏览器调试端口: ${port}`);
     } else {
       console.warn(`[wechat-batch] 调试端口 ${port} 无响应，专用浏览器可能已卡死`);
@@ -820,25 +1261,42 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
         throw new Error(`[wechat-batch] 调试端口 ${port} 无法建立连接，且已禁用自动重启 (WECHAT_NO_BROWSER_AUTORESTART=1)`);
       }
       const killed = terminateDedicatedBrowser(profileDir);
-      if (!killed) throw new Error('[wechat-batch] 无法确认或终止专用 Profile 进程，已停止自动重启');
+      if (!killed) {
+        const diagnosis = describeDedicatedBrowserScanLimitation(scan);
+        throw new Error(diagnosis ?? '[wechat-batch] 无法确认或终止专用 Profile 进程，已停止自动重启');
+      }
       console.warn(`[wechat-batch] 已终止专用 Profile 卡死进程 ${killed} 个，等待退出后重新拉起`);
       for (let waited = 0; waited < 10_000; waited += 500) {
-        if (findWindowsBrowserProcesses(profileDir).length === 0) break;
+        scan = findWindowsBrowserProcesses(profileDir, 1);
+        if (scan.processes.length === 0) break;
         await sleep(500);
       }
     }
   }
 
   if (!cdp) {
+    scan = findWindowsBrowserProcesses(profileDir);
     // 专用 Profile 可能只剩无调试端口的残留子进程（主进程已退出），它们锁住 Profile 会让新实例起不来。
     // 只清理 user-data-dir 精确匹配的专用进程，不触碰其它 Edge/Chrome。
-    if (findWindowsBrowserProcesses(profileDir).length > 0) {
+    if (scan.processes.length > 0) {
+      const hasVisibleMain = scan.processes.some(proc => proc.isMainProcess);
+      if (!scan.ok || !hasVisibleMain) {
+        const diagnosis = describeDedicatedBrowserScanLimitation(scan);
+        throw new Error(diagnosis ?? '[wechat-batch] 仅检测到专用 Profile 的子进程而未看到主进程，已停止自动清理与拉起');
+      }
       const killed = terminateDedicatedBrowser(profileDir);
-      if (killed === 0) throw new Error('[wechat-batch] 专用 Profile 存在无法确认的残留进程，已停止自动拉起');
+      if (killed === 0) {
+        const diagnosis = describeDedicatedBrowserScanLimitation(scan);
+        throw new Error(diagnosis ?? '[wechat-batch] 专用 Profile 存在无法确认的残留进程，已停止自动拉起');
+      }
       console.warn(`[wechat-batch] 已清理 ${killed} 个无调试端口的残留专用进程，等待退出后重新拉起`);
       for (let waited = 0; waited < 10_000; waited += 500) {
-        if (findWindowsBrowserProcesses(profileDir).length === 0) break;
+        scan = findWindowsBrowserProcesses(profileDir, 1);
+        if (scan.processes.length === 0) break;
         await sleep(500);
+      }
+      if (scan.processes.length > 0) {
+        throw new Error('[wechat-batch] 专用 Profile 残留进程清理后仍在运行，已停止自动拉起');
       }
     }
     const chromePath = findChromeExecutable();
@@ -847,6 +1305,8 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
     }
     const freePort = process.platform === 'win32' ? await getFreePort() : 0;
     console.log('[wechat-batch] 专用 Profile 浏览器未运行，正在独立拉起常驻实例...');
+    let spawnError: Error | null = null;
+    let childExited: number | null = null;
     const child = spawn(
       chromePath,
       [
@@ -862,15 +1322,40 @@ export async function connectOrCreateHomeSession(options: HomeSessionOptions = {
       ],
       { detached: true, stdio: 'ignore', windowsHide: false }
     );
+    child.on('error', error => { spawnError = error; });
+    child.on('exit', code => { childExited = code; });
     child.unref();
 
-    // 冷启动时端口可能明显晚于进程出现；轮询 45 秒，避免一次过早判断就失败。
-    const version = await waitForCdpVersion(profileDir, freePort || null, 90_000);
+    // 冷启动时端口可能明显晚于进程出现；轮询 90 秒，避免一次过早判断就失败。
+    // 若拉起进程提前退出，先复查是否被已有的专用浏览器单实例接管，避免无谓等满 90 秒。
+    let version = await waitForCdpVersion(
+      profileDir,
+      freePort || null,
+      90_000,
+      () => spawnError !== null || childExited !== null,
+    );
+    if (!version?.webSocketDebuggerUrl && (spawnError || childExited !== null)) {
+      const retryScan = findWindowsBrowserProcesses(profileDir);
+      const retryEndpoint = await resolveExistingBrowserEndpoint(profileDir, retryScan).catch(() => null);
+      if (retryEndpoint) {
+        const retryVersion = retryEndpoint.version ?? await waitForCdpVersion(profileDir, retryEndpoint.port, 5_000);
+        if (retryVersion?.webSocketDebuggerUrl) {
+          console.log(`[wechat-batch] 拉起进程已由现有专用浏览器实例接管，改用其调试端口: ${retryEndpoint.port}`);
+          version = retryVersion;
+        }
+      }
+    }
     if (!version?.webSocketDebuggerUrl) {
-      throw new Error('[wechat-batch] 专用浏览器已启动但调试端口在 90 秒内未就绪');
+      const detail = spawnError
+        ? ` (${spawnError.message})`
+        : childExited !== null
+          ? ` (拉起进程已提前退出 exit=${childExited})`
+          : '';
+      throw new Error(`[wechat-batch] 专用浏览器已启动但调试端口在 90 秒内未就绪${detail}`);
     }
     cdp = await CdpConnection.connect(version.webSocketDebuggerUrl, 12_000);
-    if (freePort) writeCdpPortMarker(freePort);
+    const connectedPort = Number(new URL(version.webSocketDebuggerUrl).port) || freePort;
+    if (connectedPort) writeCdpPortMarker(connectedPort);
     console.log('[wechat-batch] ✅ 已独立拉起并连接专用浏览器调试端口');
   }
 

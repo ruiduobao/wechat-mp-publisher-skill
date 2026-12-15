@@ -53,6 +53,7 @@ node bin/launch-publisher.mjs --titles "<path/to/titles-override.json>"
 ## 3. 修改代码后的必检命令
 
 ```bash
+node scripts/install-skill.mjs --dry-run   # 安装自检预演（--help 查看说明；缺 .env/关键键/源目录等会报待配置并返回 1；Bun 不在 PATH 时自动探测 ~/.bun/bin 或设 WECHAT_BUN_PATH/BUN_PATH）
 bun run typecheck
 bun run test   # 离线回归（含 GitHub 推送回退 node:test；可用 bun run test:push 单独运行）
 ```

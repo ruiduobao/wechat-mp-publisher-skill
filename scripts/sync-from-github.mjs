@@ -24,10 +24,13 @@ const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 const MAX_VIDEO_MB = 200;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function loadEnv() {
-  const envPath = fileURLToPath(new URL('../.env', import.meta.url));
+export function loadEnv(
+  envPath = fileURLToPath(new URL('../.env', import.meta.url)),
+  env = process.env
+) {
   if (!fs.existsSync(envPath)) return;
-  for (const raw of fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)) {
+  // Windows 记事本等工具可能给 .env 写入 UTF-8 BOM，不剥离会让首个键名带上 \uFEFF 而失效。
+  for (const raw of fs.readFileSync(envPath, 'utf-8').replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
     const eq = line.indexOf('=');
@@ -37,7 +40,7 @@ function loadEnv() {
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
       val = val.slice(1, -1);
     }
-    if (key && process.env[key] === undefined) process.env[key] = val;
+    if (key && env[key] === undefined) env[key] = val;
   }
 }
 

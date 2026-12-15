@@ -8,9 +8,13 @@
 
 ```bash
 bun install --frozen-lockfile
+# 可选自检：先将 .env.example 复制为 .env 并配置关键键与源目录，再运行
+node scripts/install-skill.mjs --dry-run   # 待配置项会报未就绪并返回 1；--help 查看步骤
 bun run typecheck
 bun run test
 ```
+
+若 `bun` 不在 PATH，使用其绝对路径（如 `~/.bun/bin/bun[.exe]`），或复制配置好 `.env` 后运行 `node scripts/install-skill.mjs`（自动探测 `~/.bun/bin`，也可用 `WECHAT_BUN_PATH`/`BUN_PATH` 指定）。
 
 `bun run test` 覆盖仓库全部离线测试（含 `scripts/push-via-github-api.test.mjs`，通过 `node --test` 运行）；只测推送回退时可单独运行 `bun run test:push`。
 
