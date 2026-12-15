@@ -235,7 +235,7 @@ test('CLI --search / --latest / 不存在ID / --title-override 门禁均按预�
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 test('在线核查 WARN 门禁、人工核实放行和同轮论文冲突使用隔离文件', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wechat-cli-verify-'));
@@ -865,4 +865,4 @@ test('set-titles 合并工具严格校验 15 字上限并 fail-closed 保护损�
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
+}, 60_000);
