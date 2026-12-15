@@ -34,6 +34,7 @@ import {
   waitForTargetImageLoaded,
   inspectEditorPostContent,
   normalizeArticleFooterMarkdown,
+  extractVideoMarkers,
   buildNormalizedFooterMarkdown,
   DEFAULT_TOOLBOX_FOOTER_IMAGE_PATH,
   type RenderArticleResult,
@@ -265,6 +266,22 @@ describe('article-content 核心模块离线回归测试套件', () => {
   // ---------------------------------------------------------------------------
   // 3.5 文末页脚规范化 (素材来源 + ruiduobao 推广 + 工具箱图)
   // ---------------------------------------------------------------------------
+  describe('extractVideoMarkers 视频标记', () => {
+    it('独立成行的 [[VIDEO:...]] 转成占位符并保留标题，缺失文件时报错', () => {
+      const dir = fs.mkdtempSync(path.join(tempBaseDir, 'video-marker-'));
+      const file = path.join(dir, 'demo.mp4');
+      fs.writeFileSync(file, Buffer.from([0, 1, 2, 3]));
+      const md = '# 标题' + '\n' + '\n' + '[[VIDEO:demo.mp4 | 演示视频]]' + '\n' + '\n' + '正文。' + '\n';
+      const parsed = extractVideoMarkers(md, dir);
+      expect(parsed.videos).toHaveLength(1);
+      expect(parsed.videos[0]!.placeholder).toBe('WECHATVIDPH_1');
+      expect(parsed.videos[0]!.title).toBe('演示视频');
+      expect(parsed.markdown).toContain('WECHATVIDPH_1');
+      expect(parsed.markdown).not.toContain('[[VIDEO:');
+      expect(() => extractVideoMarkers('[[VIDEO:missing.mp4]]' + '\n', dir)).toThrow(/视频文件缺失/);
+    });
+  });
+
   describe('normalizeArticleFooterMarkdown 页脚规范化', () => {
     it('命中页脚时改写为统一文案并注入工具箱图，逐字保留期刊名', () => {
       const imgPath = path.join(tempBaseDir, 'toolbox.png');
@@ -571,6 +588,7 @@ description: 摘要测试
         images: [
           { placeholder: 'WECHATIMGPH_1', localPath: testImg, originalPath: 'test_img.png' },
         ],
+        videos: [],
         existingCdnImages: [],
         summary: 'sum',
         title: 'tit',
@@ -617,6 +635,7 @@ description: 摘要测试
         images: [
           { placeholder: 'WECHATIMGPH_1', localPath: testImg, originalPath: 'ok_img.png' },
         ],
+        videos: [],
         existingCdnImages: ['https://mmbiz.qpic.cn/legacy/cover.png'], // 原文保留 1 张旧 CDN 图
         summary: 'sum',
         title: 'tit',

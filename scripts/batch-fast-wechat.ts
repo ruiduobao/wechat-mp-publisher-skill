@@ -63,6 +63,7 @@ import {
 } from './article-content.ts';
 import { assertArticleEditor } from './editor-mode.ts';
 import { verifyArticleTruth } from './verify-article.ts';
+import { insertVideosIntoProseMirror } from './video-insert.ts';
 import { auditArticleMarkdown } from './publish-audit.ts';
 import { findIdentifierCollisions } from './identifier-dedup.ts';
 import {
@@ -1299,6 +1300,15 @@ export async function processSingleArticle(
         throw new Error(`E 模块正文或图片上传未完全就绪: ${applyRes.error || applyRes.details}`);
       }
       console.log(`[wechat-batch] ✅ E 模块正文注入与 CDN 图片就绪 (上传数: ${applyRes.insertedImagesCount}, CDN数: ${applyRes.cdnImagesCount})`);
+      const videos = renderResult.videos ?? [];
+      if (videos.length > 0) {
+        console.log(`[wechat-batch] 上传并插入视频 ${videos.length} 个...`);
+        const videoRes = await insertVideosIntoProseMirror(editSession, videos);
+        if (videoRes.inserted !== videoRes.expected) {
+          throw new Error(`视频插入数量不符: ${videoRes.inserted}/${videoRes.expected}`);
+        }
+        console.log(`[wechat-batch] ✅ 视频已插入 (${videoRes.inserted}/${videoRes.expected})`);
+      }
     }
 
     // 5. 调用 A 模块接口：确保正文开头保留未缩减原标题 H1 (返回 !ok 必须立即 throw)
@@ -1478,6 +1488,7 @@ export async function processSingleArticle(
         title: string;
         imageUrls: string[];
         allImagesLoaded: boolean;
+        videoCount: number;
       }>(reopenSession, `
         (function() {
           const a = document.querySelector('#author');
@@ -1485,11 +1496,13 @@ export async function processSingleArticle(
           const editor = document.querySelector(${JSON.stringify(BODY_EDITOR_SELECTOR)});
           const imgs = editor ? Array.from(editor.querySelectorAll('img:not(.ProseMirror-separator)')) : [];
           const loaded = imgs.every(img => img.complete && img.naturalWidth > 0);
+          const videoCount = editor ? editor.querySelectorAll('video,iframe,mpvideo,[class*=video_iframe],[class*=mpvideo]').length : 0;
           return {
             author: a ? (a.value || '').trim() : '',
             title: t ? (t.value || '').trim() : '',
             imageUrls: imgs.map(img => img.src),
-            allImagesLoaded: loaded
+            allImagesLoaded: loaded,
+            videoCount
           };
         })()
       `);
@@ -1513,6 +1526,8 @@ export async function processSingleArticle(
 
       const authorStrict = reloadedFeatures.author === targetAuthor;
       const titleStrict = reloadedFeatures.title === finalOuterTitle;
+      const expectedVideos = renderResult?.videos?.length ?? 0;
+      const videosOk = expectedVideos === 0 || reloadedFeatures.videoCount >= expectedVideos;
 
       const afterSaveContent = await evaluatePage<{ text: string; images: string[] }>(reopenSession, contentSnapshotExpression);
       const textPreserved = beforeSaveContent.text === afterSaveContent.text;
@@ -1540,7 +1555,7 @@ export async function processSingleArticle(
       const noEmptyParagraphs = reopenLayout.emptyParagraphCount === 0;
       const noUnexpectedIndent = isRepairMode ? true : reopenLayout.indentedParagraphCount === 0;
 
-      isAllVerified = h1Strict && cardStrict && coverStrict && authorStrict && titleStrict && imagesNotLost && contentPreserved && noEmptyParagraphs && noUnexpectedIndent;
+      isAllVerified = h1Strict && cardStrict && coverStrict && authorStrict && titleStrict && videosOk && imagesNotLost && contentPreserved && noEmptyParagraphs && noUnexpectedIndent;
 
       console.log(`[wechat-batch] 严格复验报告 (独立重开标签页):
   - 正文文字和图片顺序: ${contentPreserved} (${imgVerify.method}${imgVerify.maxMae !== undefined ? `, maxMAE=${imgVerify.maxMae.toFixed(4)}` : ''}${imgVerify.reason ? `, reason=${imgVerify.reason}` : ''})
@@ -1551,6 +1566,7 @@ export async function processSingleArticle(
   - 作者实际填写锐多宝: ${authorStrict}
   - 外部标题严格保持:   ${titleStrict}
   - 正文图片集合无损:   ${imagesNotLost} (重开图片数: ${reloadedFeatures.imageUrls.length}, 全部已加载: ${reloadedFeatures.allImagesLoaded})
+  - 视频插入保留:       ${videosOk} (期望 ${expectedVideos}, 重开检测 ${reloadedFeatures.videoCount})
   -> 综合复验判定: ${isAllVerified ? 'PASSED (全部达标)' : 'FAILED (部分未达标)'}`);
 
       if (!isAllVerified && !options.dryRun) {
@@ -1578,7 +1594,7 @@ export async function processSingleArticle(
           coverMatched: coverStrict,
           cardMatched: cardStrict,
           reloadedAppmsgid: savedAppmsgid,
-          evidenceNotes: `H1:${h1Strict} | Card:${cardStrict} | Cover:${coverStrict} | Author:${authorStrict} | Imgs:${imagesNotLost}`,
+          evidenceNotes: `H1:${h1Strict} | Card:${cardStrict} | Cover:${coverStrict} | Author:${authorStrict} | Imgs:${imagesNotLost} | Videos:${videosOk}`,
         }, {
           mode: isRepairMode ? 'metadata-repair' : 'full-content',
           outerTitle: finalOuterTitle,

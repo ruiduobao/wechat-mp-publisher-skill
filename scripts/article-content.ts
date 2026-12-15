@@ -190,6 +190,42 @@ export interface ContentImageItem {
   alt?: string;
 }
 
+export interface ContentVideoItem {
+  placeholder: string;
+  localPath: string;
+  title?: string;
+}
+
+/** 独立成行的 [[VIDEO: 相对路径 | 可选标题]] 标记；渲染为 WECHATVIDPH_n 供上传后替换。 */
+const VIDEO_LINE_RE = /^\s*\[\[VIDEO:\s*([^\]|]+?)(?:\s*\|\s*([^\]]+?))?\s*\]\]\s*$/;
+
+export function extractVideoMarkers(markdown: string, sourceDir: string): {
+  markdown: string;
+  videos: ContentVideoItem[];
+} {
+  const lines = markdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const videos: ContentVideoItem[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i]!.match(VIDEO_LINE_RE);
+    if (!match) continue;
+    const relative = match[1]!.trim();
+    const title = match[2]?.trim();
+    const localPath = path.isAbsolute(relative) ? relative : path.resolve(sourceDir, relative);
+    if (!/\.(?:mp4|mov|m4v)$/i.test(localPath)) {
+      throw new Error(`[article-content] 视频标记只接受 mp4/mov/m4v: ${relative}`);
+    }
+    let stat;
+    try { stat = fs.statSync(localPath); } catch { stat = null; }
+    if (!stat || !stat.isFile() || stat.size === 0) {
+      throw new Error(`[article-content] 视频文件缺失或为空: ${localPath}`);
+    }
+    const placeholder = `WECHATVIDPH_${videos.length + 1}`;
+    videos.push({ placeholder, localPath, ...(title ? { title } : {}) });
+    lines[i] = placeholder;
+  }
+  return { markdown: lines.join('\n'), videos };
+}
+
 export interface RenderArticleOptions {
   cacheRoot?: string;
   theme?: string;
@@ -202,6 +238,7 @@ export interface RenderArticleOptions {
 export interface RenderArticleResult {
   html: string;
   images: ContentImageItem[];
+  videos: ContentVideoItem[];
   existingCdnImages: string[];
   summary: string;
   title: string;
@@ -847,8 +884,11 @@ export async function renderArticleContent(
   const rawMd = footerResult.markdown;
   const sourceDir = path.dirname(resolvedSourcePath);
 
+  // 视频独立成行标记先转成占位符，交给编辑器上传插入（不进入图片管线）
+  const videoParse = extractVideoMarkers(rawMd, sourceDir);
+
   // 执行安全预检、代码块隔离并规整相对路径为绝对路径
-  const { processedMd, existingCdnImages } = prepareMarkdownWithAbsoluteImages(rawMd, sourceDir);
+  const { processedMd, existingCdnImages } = prepareMarkdownWithAbsoluteImages(videoParse.markdown, sourceDir);
 
   // 创建临时 Markdown 转换文件
   const tempId = `temp_render_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -907,6 +947,7 @@ export async function renderArticleContent(
     return {
       html,
       images: contentImages,
+      videos: videoParse.videos,
       existingCdnImages,
       summary: parsed.summary || '',
       title: parsed.title || '',
