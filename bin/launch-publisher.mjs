@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
+import { installThemes } from '../scripts/install-themes.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envPath = path.join(repoRoot, '.env');
@@ -58,6 +59,14 @@ const minFreeBytes = Number.isFinite(minFreeMb) ? Math.max(0, minFreeMb) * 1024 
 const tempDir = process.env.TEMP || process.env.TMP || os.tmpdir();
 const isLoneKeepalive = args.length === 1 && args[0] === '--keepalive';
 const isHelpRequest = args.some(arg => arg === '--help' || arg === '-h');
+if (!isHelpRequest) {
+  try {
+    installThemes({ repoRoot, quiet: true });
+  } catch (error) {
+    console.error(`[wechat-launcher] ❌ 本地主题安装/校验失败: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+}
 if (!isLoneKeepalive && !isHelpRequest) {
   for (const [label, dir] of [['仓库盘', repoRoot], ['临时盘', tempDir]]) {
     const free = freeBytes(dir);
