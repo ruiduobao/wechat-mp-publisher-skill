@@ -15,7 +15,7 @@ description: 从私有 GitHub 镜像同步 Muse 推文，核查论文与配图�
 
 ## 何时使用
 用户提到“更新公众号草稿 / 把某篇存到草稿箱 / 拉取最新推文 / 某篇在不在本地 / 查看最新候选或漏稿 / 换图改正文或修作者、外题、封面、名片 / 检查登录”时使用本技能。
-给出 GitHub 仓库链接要求安装或校验环境时，可运行 `node scripts/install-skill.mjs <GitHub仓库链接>`（支持 `--dry-run` 预演）；日常操作统一通过 `bin/launch-publisher.mjs` 执行，参数以其 `--help` 为准。
+给出 GitHub 仓库链接要求安装或校验环境时，先把仓库克隆到本机固定目录，再运行 `node scripts/install-skill.mjs`（支持 `--dry-run` 预演）；日常操作统一通过 `bin/launch-publisher.mjs` 执行，参数以其 `--help` 为准。
 
 ## 安全边界（红线）
 - **只保存草稿**：操作止于草稿箱的保存，绝不发表、群发、通知关注者或擅自删除历史草稿。
