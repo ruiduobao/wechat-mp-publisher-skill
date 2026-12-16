@@ -179,15 +179,17 @@ export async function syncFromGithub({ env = process.env, request = fetch, wait 
   const pending = readManifest(pendingFile);
   const pulledAt = new Date();
   const proxy = env.GITHUB_SYNC_PROXY;
-  const dispatcher = proxy ? new (await import('undici')).ProxyAgent(proxy) : undefined;
+  const dispatcher = proxy
+    ? new (await import('undici')).ProxyAgent({ uri: proxy, headersTimeout: 0, bodyTimeout: 0, connectTimeout: 120_000 })
+    : undefined;
   if (dispatcher) console.log('[sync-from-github] 使用已配置的代理');
 
-  async function get(url, read, raw = false) {
+  async function get(url, read, raw = false, timeoutMs) {
     for (let attempt = 1; ; attempt++) {
       try {
         const response = await request(url, {
           headers: { ...headers, Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json' },
-          signal: AbortSignal.timeout(raw ? 120_000 : 60_000),
+          signal: AbortSignal.timeout(timeoutMs ?? (raw ? 120_000 : 60_000)),
           dispatcher,
         });
         if (!response.ok) {
@@ -201,6 +203,90 @@ export async function syncFromGithub({ env = process.env, request = fetch, wait 
         await wait((raw ? 1500 : 1200) * attempt);
       }
     }
+  }
+
+  async function downloadRawContent(entry, encoded, headSha) {
+    const verify = content => {
+      if (content.length !== entry.size || blobSha(content) !== entry.sha) {
+        throw new Error('下载内容的大小或 Git blob SHA 与文件树不符');
+      }
+      return content;
+    };
+    // 小于 4MB 文件一次拉取即可；大文件经代理长连接可能在传输中途被断开，改用 raw CDN 的 Range 分片续传式下载。
+    if (entry.size <= 4 * 1024 * 1024) {
+      return get(`${api}/contents/${encoded}?ref=${headSha}`, async res => verify(Buffer.from(await res.arrayBuffer())), true);
+    }
+    const sanitizeError = err => String(err && err.message ? err.message : err)
+      .replace(/https?:\/\/[^\s"'<>]+/g, match => (/[?&]token=/i.test(match) ? '[下载地址已脱敏]' : match))
+      .replace(/([?&]token=)[^&\s"'<>]+/gi, '$1***');
+    const allowedDownloadHosts = new Set(['raw.githubusercontent.com', 'objects.githubusercontent.com', 'github.com']);
+    const validDownloadUrl = value => {
+      if (typeof value !== 'string') return false;
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:' && allowedDownloadHosts.has(parsed.hostname.toLowerCase());
+      } catch {
+        return false;
+      }
+    };
+    let meta = await get(`${api}/contents/${encoded}?ref=${headSha}`, res => res.json());
+    const metaValid = value => value && value.size === entry.size && value.sha === entry.sha && validDownloadUrl(value.download_url);
+    if (!metaValid(meta)) {
+      throw new Error('无法获取大文件 raw 下载地址或元数据不符');
+    }
+    // raw 下载地址自带短期临时 token；分片耗时较长时需定期刷新，避免中途 404/403。
+    let metaFetchedAt = Date.now();
+    const refreshMeta = async () => {
+      meta = await get(`${api}/contents/${encoded}?ref=${headSha}`, res => res.json());
+      if (!metaValid(meta)) throw new Error('刷新大文件 raw 下载地址失败');
+      metaFetchedAt = Date.now();
+    };
+    const chunkSize = 8 * 1024 * 1024;
+    const chunks = [];
+    let offset = 0;
+    while (offset < entry.size) {
+      const end = Math.min(entry.size - 1, offset + chunkSize - 1);
+      const expected = end - offset + 1;
+      let chunk = null;
+      let lastError = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          if (attempt > 1 || Date.now() - metaFetchedAt > 40_000) await refreshMeta();
+          const res = await request(meta.download_url, {
+            headers: { Range: `bytes=${offset}-${end}`, 'Accept-Encoding': 'identity' },
+            signal: AbortSignal.timeout(120_000),
+            dispatcher,
+          });
+          if (res.status !== 206 && res.status !== 200) {
+            await res.body?.cancel();
+            throw new Error(`HTTP ${res.status}`);
+          }
+          if (res.status === 200 && (offset !== 0 || expected !== entry.size)) {
+            await res.body?.cancel();
+            throw new Error('服务器未按 Range 分片返回');
+          }
+          if (res.status === 206) {
+            const contentRange = String(res.headers?.get?.('content-range') || '');
+            if (contentRange && !new RegExp(`^bytes ${offset}-${end}/\\d+$`).test(contentRange)) {
+              await res.body?.cancel();
+              throw new Error(`分片响应范围不符: ${contentRange}`);
+            }
+          }
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length !== expected) throw new Error(`分片长度不符 ${buf.length}/${expected}`);
+          chunk = buf;
+          break;
+        } catch (err) {
+          // 底层网络错误可能携带含临时 token 的 raw 下载地址；异常文本必须脱敏后才能进入日志。
+          lastError = new Error(sanitizeError(err));
+          if (attempt < 4) await wait(600 * attempt);
+        }
+      }
+      if (!chunk) throw lastError || new Error('分片下载失败');
+      chunks.push(chunk);
+      offset = end + 1;
+    }
+    return verify(Buffer.concat(chunks));
   }
 
   try {
@@ -310,13 +396,10 @@ export async function syncFromGithub({ env = process.env, request = fetch, wait 
           const encoded = entry.path.split('/').map(encodeURIComponent).join('/');
           let buf;
           try {
-            buf = await get(`${api}/contents/${encoded}?ref=${headSha}`, async res => {
-              const content = Buffer.from(await res.arrayBuffer());
-              if (content.length !== entry.size || blobSha(content) !== entry.sha) {
-                throw new Error('下载内容的大小或 Git blob SHA 与文件树不符');
-              }
-              return content;
-            }, true);
+            if (entry.size > 4 * 1024 * 1024) {
+              console.log(`  大文件分片下载 (${(entry.size / 1048576).toFixed(1)}MB): ${entry.path}`);
+            }
+            buf = await downloadRawContent(entry, encoded, headSha);
           } catch (err) {
             throw new Error(`下载失败 ${JSON.stringify(entry.path)}：${err.message}`);
           }
