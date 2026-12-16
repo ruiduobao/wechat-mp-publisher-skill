@@ -325,3 +325,110 @@ test('removes a previously mirrored video once it exceeds the 200MB limit', asyn
   assert.deepEqual(manifest.files, {});
   assertNoScratchFiles(mirror.dest);
 });
+
+test('recovers a stale numeric lock and removes abandoned stage directories', async t => {
+  const mirror = fixture(t);
+  let deadPid = 900000;
+  while (true) {
+    try { process.kill(deadPid, 0); deadPid += 1; }
+    catch (err) { if (err.code === 'ESRCH') break; deadPid += 1; }
+  }
+  mirror.write('.sync-lock', `${deadPid}\n`);
+  mirror.write('.sync-stage-old/junk', 'junk');
+  mirror.write('.sync-stage-older/other', 'junk2');
+  const entry = file(article);
+  const remote = snapshot([entry]);
+  await syncFromGithub({ ...mirror, ...remote });
+  assert.equal(mirror.read(article), article);
+  assert.ok(!fs.existsSync(mirror.local('.sync-lock')));
+  assert.ok(!fs.existsSync(mirror.local('.sync-stage-old')));
+  assert.ok(!fs.existsSync(mirror.local('.sync-stage-older')));
+  assertNoScratchFiles(mirror.dest);
+});
+
+test('downloads >4MB files via raw Range chunks, refreshes temporary download_url and validates content', async t => {
+  const mirror = fixture(t);
+  const data = Buffer.alloc(4 * 1024 * 1024 + 5);
+  for (let i = 0; i < data.length; i++) data[i] = i % 251;
+  const entry = file(article, data);
+  let metaCalls = 0;
+  let rawCalls = 0;
+  async function request(input, init = {}) {
+    const url = new URL(input);
+    if (url.hostname === 'api.github.com') {
+      const route = url.pathname.replace('/repos/ruiduobao/zimeiti-sync', '');
+      if (route === '/commits/release%2Flive') {
+        return Response.json({ sha: headSha, commit: { tree: { sha: treeSha }, committer: { date: '2026-12-06T00:00:00Z' } } });
+      }
+      if (route === `/git/trees/${treeSha}`) {
+        return Response.json({ sha: treeSha, truncated: false, tree: [{ path: entry.path, type: 'blob', sha: entry.sha, size: entry.size }] });
+      }
+      if (route.startsWith('/contents/')) {
+        metaCalls += 1;
+        return Response.json({
+          size: entry.size,
+          sha: entry.sha,
+          download_url: `https://raw.githubusercontent.com/ruiduobao/zimeiti-sync/main/${encodeURIComponent(entry.path)}?token=tok${metaCalls}&x=SECRET_URL_TOKEN`,
+        });
+      }
+    }
+    if (url.hostname === 'raw.githubusercontent.com') {
+      rawCalls += 1;
+      assert.equal(init.headers?.['Accept-Encoding'], 'identity');
+      assert.ok(!init.headers?.Authorization, 'raw CDN request must not carry GitHub API Authorization');
+      const range = String(init.headers?.Range || '').match(/^bytes=(\d+)-(\d+)$/);
+      assert.ok(range, `unexpected Range: ${init.headers?.Range}`);
+      if (rawCalls === 1) return new Response(null, { status: 404 });
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      const body = data.subarray(start, end + 1);
+      return new Response(body, { status: 206, headers: { 'content-range': `bytes ${start}-${end}/${data.length}` } });
+    }
+    throw new Error(`unexpected request ${input}`);
+  }
+  await syncFromGithub({ ...mirror, request, wait: async () => {} });
+  assert.equal(metaCalls, 2);
+  assert.equal(rawCalls, 2);
+  assert.deepEqual(fs.readFileSync(mirror.local(article)), data);
+  assertNoScratchFiles(mirror.dest);
+});
+
+test('raw download exceptions redact temporary download_url tokens from errors and logs', async t => {
+  const mirror = fixture(t);
+  const data = Buffer.alloc(4 * 1024 * 1024 + 1);
+  const entry = file(article, data);
+  async function request(input, init = {}) {
+    const url = new URL(input);
+    if (url.hostname === 'api.github.com') {
+      const route = url.pathname.replace('/repos/ruiduobao/zimeiti-sync', '');
+      if (route === '/commits/release%2Flive') {
+        return Response.json({ sha: headSha, commit: { tree: { sha: treeSha }, committer: { date: '2026-12-06T00:00:00Z' } } });
+      }
+      if (route === `/git/trees/${treeSha}`) {
+        return Response.json({ sha: treeSha, truncated: false, tree: [{ path: entry.path, type: 'blob', sha: entry.sha, size: entry.size }] });
+      }
+      if (route.startsWith('/contents/')) {
+        return Response.json({
+          size: entry.size,
+          sha: entry.sha,
+          download_url: `https://raw.githubusercontent.com/ruiduobao/zimeiti-sync/main/${encodeURIComponent(entry.path)}?token=SUPERSECRET`,
+        });
+      }
+    }
+    if (url.hostname === 'raw.githubusercontent.com') {
+      throw new Error(`request to ${input}?token=SUPERSECRET failed`);
+    }
+    throw new Error(`unexpected request ${input}`);
+  }
+  await assert.rejects(
+    syncFromGithub({ ...mirror, request, wait: async () => {} }),
+    err => {
+      assert.match(String(err.message), /下载失败/);
+      assert.ok(!String(err.message).includes('SUPERSECRET'), `token leaked in error: ${err.message}`);
+      return true;
+    }
+  );
+  assert.ok(mirror.logs.every(line => !String(line).includes('SUPERSECRET')), 'token leaked in logs');
+  assert.ok(!fs.existsSync(mirror.local(article)));
+  assert.deepEqual(fs.readdirSync(mirror.dest).filter(name => name.startsWith('.sync-')), []);
+});

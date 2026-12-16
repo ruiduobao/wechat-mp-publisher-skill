@@ -366,13 +366,33 @@ export async function syncFromGithub({ env = process.env, request = fetch, wait 
 
     fs.mkdirSync(dest, { recursive: true });
     const lock = path.join(dest, lockName);
-    try {
-      fs.writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
-    } catch (err) {
-      if (err.code === 'EEXIST') throw new Error(`镜像同步锁已存在 ${lock}，请在持锁进程退出后重试`);
-      throw err;
+    const pidAlive = pid => {
+      try { process.kill(pid, 0); return true; }
+      catch (err) { return err && err.code === 'EPERM'; }
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        fs.writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
+        break;
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+        let holder = NaN;
+        try { holder = Number(fs.readFileSync(lock, 'utf-8').trim()); } catch {}
+        const stale = Number.isSafeInteger(holder) && holder > 0 && !pidAlive(holder);
+        if (!stale || attempt === 1) {
+          throw new Error(`镜像同步锁已存在 ${lock}，请在持锁进程退出后重试`);
+        }
+        // 仅回收“数字 PID 且进程已不存在”的陈旧锁；无法解析的锁不碰，仍要求人工确认。
+        try { fs.unlinkSync(lock); } catch {}
+      }
     }
     try {
+      // 持锁后清理崩溃遗留的旧暂存目录，避免半成品长期占用磁盘；活动同步的目录不会在此被触碰。
+      for (const name of fs.readdirSync(dest)) {
+        if (name.startsWith(stagePrefix)) {
+          try { fs.rmSync(path.join(dest, name), { recursive: true, force: true }); } catch {}
+        }
+      }
       if (readManifest(manifestFile).raw !== manifest.raw || readManifest(pendingFile).raw !== pending.raw) {
         throw new Error('同步清单已被其他进程更新，请重试');
       }

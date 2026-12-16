@@ -49,10 +49,12 @@ node bin/launch-publisher.mjs --refresh-content --id '<旧articleId>'
 正文可在独立成行放置 `[[VIDEO: <相对路径> | <可选标题>]]`，例如 `[[VIDEO: images/demo.mp4 | 演示视频]]`：
 
 - 仅接受 `mp4`/`mov`/`m4v`，路径相对 Markdown 文件所在目录解析；文件须存在且非空。围栏代码块和行内代码中的同名写法只是示例，不参与提取。
-- 视频不进入图片上传管线。`CREATE` / `CONTENT-UPDATE` 在正文注入与图片上传完成后，按编辑器“视频 → 上传视频”原生流程逐个上传插入，并校验无残留 `WECHATVIDPH_n` 占位符；`--repair` 只修补元数据，不读取也不插入源文视频。包含视频的稿件应使用完整内容路径。
-- GitHub 同步镜像 Markdown（`*_本地版.md`/`.markdown`）、`images/` 下的资源，以及受管目录（`WECHAT_MUSE_ROOT` 对应子目录与 `GITHUB_SYNC_EXTRA_SUBDIRS`）内的 `*.mp4`/`*.mov`/`*.m4v`，单个视频上限 200MB；超过上限的文件不下载并打印警告，需在生产端压缩或拆分。视频可放在批次根目录或 `images/`，用相对 Markdown 的路径引用即可，单篇导入时一并复制对应视频文件。源镜像与源目录始终只读。
-- 公众号未实名时平台禁止上传视频，插入会失败并保留草稿 ID；上传/转码失败或超时同理。可用 `WECHAT_DEBUG_VIDEO=1` 输出诊断、`WECHAT_VIDEO_SCREENSHOT` 保存对话框截图到私有目录、`WECHAT_VIDEO_UPLOAD_TIMEOUT_MS` 调整单个视频等待上限（默认 600000 毫秒）。
+- 视频不进入图片上传管线。`CREATE` / `CONTENT-UPDATE` 在正文注入与图片上传完成后按真实多标签流程插入：编辑器点 `#js_editor_insertvideo` →「选择视频」→「本地上传」打开新标签页 `videomsg_edit&action=video_edit&type=15` → 在该页上传并等待「视频上传成功」→ 等推荐封面缩略图实际渲染并选择、在「编辑封面」点完成→ 填标题、勾选《公众平台视频上传服务规则》→ 点「保存」（绝不点「保存并发表」）→「提交视频」点「继续提交」（有时保存后直接跳素材列表）→ 轮询素材列表「已通过」→ 关闭本次新建 popup → 回到编辑器关闭并重开「选择视频」对话框，按标题勾选素材并点「确定」→ 删除定位锚点。`--repair` 只修补元数据，不改正文、不插入视频。
+- 判定纪律（2026-12-16 教训）：不要把占位说明「视频上传完成后可设置封面图」误判为上传成功；上传成功后「保存」按钮可能因标题/封面/协议未填而 disabled，不能用 `saveEnabled>0` 作为就绪前置；素材列表标题使用不换行空格，取标题须归一化 NBSP 并优先取可见 `span`，不能取隐藏空 `<b class=”weui-desktop-key-tag”>`；「未授权使用切换账号能力」是平台通用弹窗，不是账号未实名证据。
+- GitHub 同步镜像 Markdown（`*_本地版.md`/`*.markdown`）、`images/` 下的资源，以及受管目录（`WECHAT_MUSE_ROOT` 对应子目录与 `GITHUB_SYNC_EXTRA_SUBDIRS`）内的 `*.mp4`/`*.mov`/`*.m4v`，单个视频上限 200MB；超过上限的文件不下载并打印警告，需在生产端压缩或拆分。视频可放在批次根目录或 `images/`，用相对 Markdown 的路径引用即可，单篇导入时一并复制对应视频文件。源镜像与源目录始终只读。大文件经代理下载采用 raw CDN 8MB Range 分片并刷新临时下载地址，校验 size/blob SHA。
+- 上传/转码失败或超时保留草稿 ID，不把手动取消或半成品当成功；只有平台明确资质拒绝才报告资质问题。可用 `WECHAT_DEBUG_VIDEO=1` 输出分阶段诊断、`WECHAT_VIDEO_SCREENSHOT` 保存对话框截图到私有目录、`WECHAT_VIDEO_UPLOAD_TIMEOUT_MS` 调整单个视频等待上限（默认 600000 毫秒）。
 - 独立重开后核对视频节点数量不少于期望值；不满足时保持 `saved-unverified` 并写入私有 `last-verification-failure.json`。
+- **素材库清理禁令**：不要删除任何可能被草稿引用的视频素材。删除同名重复素材曾导致原草稿 `100026018` 变为 `系统错误(320003)`；如确需清理，先核对草稿引用（`data-mpvid`/封面/视频节点）、保留可回滚副本，清理后立即重开所有受影响草稿复验。调试上传造成的重复素材应在确认引用关系后处理，不得例行自动删除。
 
 ## 正文审计、判重与隔离
 
